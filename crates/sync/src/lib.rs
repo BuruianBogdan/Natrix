@@ -18,10 +18,12 @@
 //! ca să poată fi testat determinist cu ceasuri simulate.
 
 mod anchor;
+mod calibration;
 mod clock;
 mod drift;
 
 pub use anchor::{current_position, has_started};
+pub use calibration::{LatencyEstimate, estimate_latency};
 pub use clock::{ClockConfig, ClockSync, Sample};
 pub use drift::{Correction, DriftConfig, DriftController};
 pub use natrix_protocol::RoomPlayback;
