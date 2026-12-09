@@ -33,10 +33,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 blake3 = "1"
 
 # Audio + bibliotecă (Faza 1)
-rodio = { version = "0.23", default-features = false }
 
-# Motorul audio propriu (Faza 4). symphonia 0.5 = aceeași versiune pe care o
-# folosea rodio, deci aceleași eșantioane decodate (și același hash al pieselor).
+# Motorul audio propriu (Faza 4). symphonia 0.5 decodează exact ca vechiul
+# player (rodio), deci hash-ul pieselor din bibliotecă a rămas același.
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "vorbis", "ogg", "wav", "pcm", "aac", "alac", "isomp4"] }
 cpal = "0.18"
 rubato = "5"

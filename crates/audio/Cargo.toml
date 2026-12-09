@@ -1,6 +1,6 @@
 [package]
 name = "natrix-audio"
-description = "Motorul audio (actor pe fir propriu, rodio). Fără Tauri."
+description = "Motorul audio (actor pe fir propriu; symphonia + rubato + cpal). Fără Tauri."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -15,8 +15,6 @@ serde = { workspace = true }
 natrix-core = { workspace = true }
 natrix-sync = { workspace = true }
 tracing = { workspace = true }
-# `playback` aduce cpal (ieșirea pe placa de sunet); restul sunt decodoarele.
-rodio = { workspace = true, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

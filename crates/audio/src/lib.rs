@@ -14,28 +14,27 @@
 //! 1. **Nimeni nu blochează sunetul.** O comandă Tauri lentă, o scanare a
 //!    bibliotecii sau un UI ocupat nu pot întârzia firul audio, pentru că nu
 //!    împart nimic cu el. Fără mutex-uri partajate = fără blocaje.
-//! 2. **Proprietate simplă.** Obiectele rodio/cpal nu pot fi mutate liber
+//! 2. **Proprietate simplă.** Obiectele cpal (fluxul plăcii de sunet) nu pot fi mutate liber
 //!    între fire (`!Send` pe unele platforme). Le creăm direct în firul audio
 //!    și nu pleacă niciodată de acolo.
-//! 3. **Timing precis pentru Faza 3.** Sincronizarea cu prietenii va spune
-//!    „pornește piesa X exact la ora de server T". Un fir dedicat, care nu
-//!    face altceva, poate executa comanda la momentul potrivit; în Faza 4
-//!    același fir va număra cadrele audio scrise pentru precizie sub 50 ms.
+//! 3. **Timing precis.** Sincronizarea cu prietenii spune „pornește piesa X
+//!    exact la ora de server T". Un fir dedicat, care nu face altceva, poate
+//!    executa comanda la momentul potrivit, iar poziția o citește din
+//!    contorul de cadre redate de placă (vezi `native`).
 //! 4. **Ordine garantată.** Comenzile vin printr-un canal, deci se execută
 //!    în ordinea trimiterii (Pause după Play nu poate „sări" înaintea lui).
 //!
 //! Partea de sunet propriu-zisă e ascunsă în trăsătura [`Output`]. În
-//! aplicație folosim [`RodioOutput`]; în teste un `Output` fals, deci testele
-//! nu au nevoie de placă de sunet (merg și în CI).
+//! aplicație folosim [`NativeOutput`] (motorul propriu: symphonia + rubato +
+//! cpal); în teste un `Output` fals sau `NativeOutput` pe un dispozitiv fals,
+//! deci testele nu au nevoie de placă de sunet (merg și în CI).
 
 mod actor;
 pub mod native;
-mod rodio_output;
 
 pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, SyncReport, spawn};
 pub use native::{DeviceChoice, NativeOutput, output_devices};
 pub use natrix_sync::DriftConfig;
-pub use rodio_output::RodioOutput;
 
 use natrix_core::TrackId;
 use serde::{Deserialize, Serialize};
@@ -110,64 +109,6 @@ pub trait Output {
     fn tick(&mut self) {}
     /// `true` când piesa încărcată s-a terminat.
     fn is_finished(&self) -> bool;
-}
-
-/// Un `Output` ales la rulare (ex. după o setare) se folosește la fel ca unul concret.
-impl Output for Box<dyn Output> {
-    fn load(&mut self, path: &Path, paused: bool) -> Result<Option<Duration>, String> {
-        (**self).load(path, paused)
-    }
-    fn preload(&mut self, path: &Path) {
-        (**self).preload(path)
-    }
-    fn pause(&mut self) {
-        (**self).pause()
-    }
-    fn resume(&mut self) {
-        (**self).resume()
-    }
-    fn stop(&mut self) {
-        (**self).stop()
-    }
-    fn seek(&mut self, position: Duration) -> Result<(), String> {
-        (**self).seek(position)
-    }
-    fn set_volume(&mut self, volume: f32) {
-        (**self).set_volume(volume)
-    }
-    fn position(&self) -> Duration {
-        (**self).position()
-    }
-    fn is_finished(&self) -> bool {
-        (**self).is_finished()
-    }
-    fn set_speed(&mut self, rate: f64) {
-        (**self).set_speed(rate)
-    }
-    fn play_click(&mut self, delay: Duration) {
-        (**self).play_click(delay)
-    }
-    fn set_gapless(&mut self, gapless: bool) {
-        (**self).set_gapless(gapless)
-    }
-    fn output_latency(&self) -> Duration {
-        (**self).output_latency()
-    }
-    fn set_device(&mut self, name: Option<String>) -> Result<(), String> {
-        (**self).set_device(name)
-    }
-    fn tick(&mut self) {
-        (**self).tick()
-    }
-}
-
-/// Deschide motorul audio ales: `"native"` (motorul propriu, implicit) sau
-/// `"rodio"` (cel vechi, păstrat temporar pentru comparație).
-pub fn open_engine(engine: &str, device: Option<String>) -> Result<Box<dyn Output>, String> {
-    match engine {
-        "rodio" => Ok(Box::new(RodioOutput::open_default()?)),
-        _ => Ok(Box::new(NativeOutput::open(DeviceChoice::System(device))?)),
-    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ mod commands;
 mod room;
 mod settings;
 
-use natrix_audio::{AudioEvent, AudioHandle};
+use natrix_audio::{AudioEvent, AudioHandle, DeviceChoice, NativeOutput};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -64,12 +64,9 @@ pub fn run() {
             // Pornim actorul audio. Dispozitivul de ieșire se deschide ÎN
             // firul audio (vezi comentariile din crates/audio/src/lib.rs).
             // Motorul audio propriu, pe placa de sunet aleasă în setări.
-            // `NATRIX_AUDIO_ENGINE=rodio` pornește motorul vechi (temporar,
-            // doar pentru comparație).
             let device = settings::Settings::load(&data_dir.join("settings.json")).output_device;
-            let engine = std::env::var("NATRIX_AUDIO_ENGINE").unwrap_or_else(|_| "native".into());
             let (audio, events, _thread) =
-                natrix_audio::spawn(move || natrix_audio::open_engine(&engine, device));
+                natrix_audio::spawn(move || NativeOutput::open(DeviceChoice::System(device)));
 
             let net = room::NetState::new(
                 data_dir.join("settings.json"),
