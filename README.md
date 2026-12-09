@@ -20,7 +20,8 @@ Natrix/
 ├── crates/
 │   ├── core/           # tipuri comune: TrackId (hash BLAKE3), Track, erori
 │   ├── protocol/       # mesaje client <-> server (serde, tag "type")
-│   ├── audio/          # motorul audio (deocamdată PlayerState)
+│   ├── library/        # biblioteca locală: scanare, tag-uri, hash, SQLite
+│   ├── audio/          # motorul audio: actor pe fir propriu (rodio), coadă
 │   └── server/         # serverul de sincronizare (Faza 2)
 ├── docs/PLAN.md        # planul complet
 └── .github/workflows/  # CI
@@ -43,14 +44,15 @@ npm run tauri dev                               # pornește aplicația în mod d
 cargo test --workspace                          # toate testele Rust
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all                                 # formatare
-cargo run -p natrix-server                     # serverul (schelet)
+cargo run -p natrix-server                      # serverul (schelet)
+cargo run -p natrix-audio --example play -- a.mp3 b.flac   # test audio fără UI
 npm run tauri build                             # build de release
 ```
 
 ## Roadmap
 
 - [x] **Faza 0 – Fundație:** workspace Cargo, Tauri 2 + Svelte, CI
-- [ ] **Faza 1 – Bibliotecă:** scanare foldere, SQLite + lofty, hash BLAKE3, UI bibliotecă
+- [x] **Faza 1 – Player local:** bibliotecă (scanare, lofty, BLAKE3, SQLite), motor audio rodio ca actor, UI bibliotecă + player
 - [ ] **Faza 2 – Server + camere:** axum, actor per cameră, cod invitație, WebSocket, coadă comună
 - [ ] **Faza 3 – Sincronizare MVP:** ping NTP, ancoră, `When`, late join; 2 PC-uri sub 100 ms
 - [ ] **Faza 4 – Motor propriu:** symphonia + cpal, compensare latență, ajustare rată, gapless; sub 50 ms
@@ -60,7 +62,13 @@ npm run tauri build                             # build de release
 - [ ] **Faza 8 – Mobil:** pluginuri Kotlin/Swift, redare în fundal, captură nativă
 - [ ] **Faza 9 – Scalare:** OAuth, Postgres, sharding, YouTube embed/Jamendo, rotație DJ
 
-> Redarea în Rust (cu rodio) a unui fișier local a fost mutată în Faza 1, odată cu biblioteca.
+## Ce știe aplicația acum (Faza 1)
+
+- Adaugi foldere cu muzică (mp3, flac, ogg, wav, m4a); scanarea rulează în fundal.
+- Biblioteca e salvată în SQLite, în folderul de date al aplicației
+  (macOS: `~/Library/Application Support/com.buruianbogdan.natrix/library.db`).
+- Căutare după titlu, artist, album; dublu-click pornește piesa, iar restul listei devine coada.
+- Player: play/pauză (și tasta Space), înainte/înapoi, seek pe bara-șarpe, volum.
 
 ## Licență
 
