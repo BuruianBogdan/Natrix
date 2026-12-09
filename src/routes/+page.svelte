@@ -1,43 +1,97 @@
 <script lang="ts">
-  // Pagina principală (Faza 0): doar verifică legătura UI -> nucleul Rust.
-  import { invoke } from "@tauri-apps/api/core";
+  // Ecranul principal: biblioteca sus, player-ul jos.
   import { onMount } from "svelte";
+  import LibraryView from "$lib/LibraryView.svelte";
+  import PlayerBar from "$lib/PlayerBar.svelte";
+  import { player } from "$lib/player.svelte";
 
-  let version = $state("…");
-  let player = $state("…");
-
-  onMount(async () => {
-    version = await invoke<string>("core_version");
-    const s = await invoke<{ state: string }>("player_state");
-    player = s.state;
+  onMount(() => {
+    player.init();
   });
+
+  // Space = play/pauză, dar nu când scrii într-un câmp de text.
+  function onKey(e: KeyboardEvent) {
+    const el = e.target as HTMLElement;
+    if (e.code !== "Space" || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+    e.preventDefault();
+    player.togglePlay();
+  }
 </script>
 
-<svelte:head>
-  <title>Canario</title>
-</svelte:head>
+<svelte:window onkeydown={onKey} />
 
-<main>
-  <h1>🐤 Canario</h1>
-  <p>Muzică sincronizată cu prietenii + voice chat ușor.</p>
-  <p class="muted">Nucleu v{version} · player: {player}</p>
-</main>
+<div class="app">
+  <LibraryView />
+  <PlayerBar />
+</div>
 
 <style>
+  /* Tema întunecată: culorile stau în variabile CSS, folosite de toate componentele. */
+  :global(:root) {
+    --bg: #111418;
+    --panel: #181c22;
+    --hover: #1f242c;
+    --selected: #262d37;
+    --border: #262b33;
+    --text: #eef0f3;
+    --muted: #8a93a0;
+    --accent: #ffd23f;
+    color-scheme: dark;
+  }
   :global(body) {
     margin: 0;
-    font-family: system-ui, -apple-system, sans-serif;
-    background: #111418;
-    color: #f2f2f2;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: hidden;
   }
-  main {
-    min-height: 100vh;
+  :global(.muted) {
+    color: var(--muted);
+  }
+  :global(button) {
+    font: inherit;
+    color: inherit;
+    border: none;
+    cursor: pointer;
+  }
+  :global(button:disabled) {
+    opacity: 0.35;
+    cursor: default;
+  }
+  :global(button.primary) {
+    background: var(--accent);
+    color: #1a1a1a;
+    font-weight: 600;
+    padding: 0.5rem 0.9rem;
+    border-radius: 999px;
+  }
+  :global(button.icon) {
+    background: transparent;
+    font-size: 1.1rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 6px;
+  }
+  :global(button.icon:hover:not(:disabled)) {
+    color: var(--accent);
+  }
+  :global(input[type="search"]) {
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.45rem 0.9rem;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  :global(input[type="search"]:focus) {
+    border-color: var(--accent);
+  }
+  :global(input[type="range"]) {
+    accent-color: var(--accent);
+  }
+  .app {
+    height: 100vh;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.25rem;
   }
-  h1 { font-size: 3rem; margin: 0; color: #ffd23f; }
-  .muted { opacity: 0.6; font-size: 0.9rem; }
 </style>
