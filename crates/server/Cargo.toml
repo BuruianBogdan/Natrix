@@ -1,0 +1,12 @@
+[package]
+name = "canario-server"
+description = "Serverul de sincronizare Canario (axum/tokio). Implementat în Faza 2."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "canario-core"
+description = "Tipuri de domeniu comune (piese, ID-uri, erori). Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+blake3 = { workspace = true }
