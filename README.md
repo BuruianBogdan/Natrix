@@ -21,6 +21,9 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - Player: play/pauză (și tasta **Space**), înainte/înapoi, seek, volum, copertă.
 - Camere: creezi o cameră și primești un cod de 6 caractere (ușor de dictat), iar prietenii intră cu el și vă vedeți în listă. Host-ul are coroniță. Dacă pleacă, rolul trece la următorul membru.
 - Conexiunea se reface singură după o cădere de rețea și te readuce în cameră. Ai 60 de secunde până să fii scos. Indicatorul verde/galben/roșu arată și ping-ul.
+- **Ascultare sincronizată:** camera are o coadă comună. Adaugi piese din Bibliotecă cu dublu-click sau cu ＋, le reordonezi prin drag și le ștergi. Play, pauza, seek-ul și skip-ul se aplică tuturor în același moment.
+- Fiecare ascultă **propria copie** a piesei. Aplicația o caută în biblioteca ta după hash, apoi după titlu + artist + durată. Dacă nu o ai, vezi „Lipsește la tine” și ai liniște până la următoarea. Nu se transferă niciun fișier.
+- Host-ul poate activa „Doar eu controlez redarea”. Ceilalți pot doar să adauge în coadă.
 
 ## Stack
 
@@ -47,6 +50,7 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 │   ├── audio/            # motorul audio: actor pe fir propriu, coadă de redare
 │   ├── protocol/         # mesajele client ↔ server
 │   ├── sync/             # sincronizare: offset de ceas (NTP), ancora de redare
+│   ├── jam/              # redarea comună pe un calculator: cameră -> motor audio
 │   ├── net/              # clientul de rețea: WebSocket, reconectare, ceas
 │   └── server/           # serverul: camere, coduri de invitație, SQLite
 ├── docs/PLAN.md          # planul complet
@@ -86,6 +90,8 @@ Se configurează prin variabile de mediu:
 | `NATRIX_DATABASE` | `natrix-server.db` | fișierul SQLite (dispozitive și istoricul camerelor) |
 | `NATRIX_RECONNECT_GRACE_SECS` | `60` | cât așteaptă un membru deconectat |
 | `NATRIX_EMPTY_ROOM_TTL_SECS` | `300` | după cât se șterge o cameră goală |
+| `NATRIX_SCHEDULE_LEAD_MS` | `300` | cu cât în viitor se programează Play/Pauză/Seek |
+| `NATRIX_READY_TIMEOUT_MS` | `5000` | cât se așteaptă ca membrii să încarce o piesă nouă |
 | `RUST_LOG` | `info` | nivelul de logare |
 
 `GET /health` întoarce starea serverului și numărul de camere deschise.
@@ -133,6 +139,9 @@ npm run tauri build                                      # build de release
 - [x] **Faza 1 – Player local:** bibliotecă (scanare, tag-uri, hash, SQLite), motor audio, interfață bibliotecă + player
 - [x] **Faza 2 – Server + camere:** axum, actor per cameră, cod de invitație, WebSocket, reconectare, host automat
 - [ ] **Faza 3 – Sincronizare MVP:** coadă comună, ping NTP, ancoră de timp, intrare târzie în cameră; 2 PC-uri sub 100 ms
+  - [x] 3A: sincronizarea ceasului și ancora de redare
+  - [x] 3B: coada comună, cereri de redare cu versiuni, starea Waiting, piese lipsă
+  - [ ] măsurătoare reală pe 2 calculatoare diferite
 - [ ] **Faza 4 – Motor audio propriu:** symphonia + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
 - [ ] **Faza 5 – Voce v1:** Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer, ducking
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
