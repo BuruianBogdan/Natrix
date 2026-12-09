@@ -17,6 +17,12 @@ pub struct Config {
     /// După cât timp se șterge o cameră goală
     /// (`NATRIX_EMPTY_ROOM_TTL_SECS`, implicit 300).
     pub empty_room_ttl: Duration,
+    /// Cu cât în viitor programăm o comandă de redare, ca toți membrii să o
+    /// primească înainte de momentul execuției (`NATRIX_SCHEDULE_LEAD_MS`, implicit 300).
+    pub schedule_lead: Duration,
+    /// Cât așteptăm ca membrii să încarce o piesă nouă
+    /// (`NATRIX_READY_TIMEOUT_MS`, implicit 5000).
+    pub ready_timeout: Duration,
 }
 
 impl Default for Config {
@@ -26,6 +32,8 @@ impl Default for Config {
             database_url: "sqlite://natrix-server.db".into(),
             reconnect_grace: Duration::from_secs(60),
             empty_room_ttl: Duration::from_secs(300),
+            schedule_lead: Duration::from_millis(300),
+            ready_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -52,6 +60,12 @@ impl Config {
         }
         if let Some(s) = parse("NATRIX_EMPTY_ROOM_TTL_SECS")? {
             c.empty_room_ttl = Duration::from_secs(s);
+        }
+        if let Some(ms) = parse("NATRIX_SCHEDULE_LEAD_MS")? {
+            c.schedule_lead = Duration::from_millis(ms);
+        }
+        if let Some(ms) = parse("NATRIX_READY_TIMEOUT_MS")? {
+            c.ready_timeout = Duration::from_millis(ms);
         }
         Ok(c)
     }

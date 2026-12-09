@@ -29,6 +29,14 @@ pub fn generate_device_id() -> String {
         .collect()
 }
 
+/// ID pentru un element din coadă (8 caractere).
+pub fn generate_item_id() -> String {
+    let mut rng = rand::rng();
+    (0..8)
+        .map(|_| CODE_ALPHABET[rng.random_range(0..CODE_ALPHABET.len())] as char)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
