@@ -1,4 +1,4 @@
-# 🐤 Canario
+# 🐍 Canario
 
 Aplicație cross-platform (Windows, macOS, apoi Android/iOS) pentru **ascultat muzică sincronizat cu prietenii**, în stilul Spotify Jam: toată lumea aude aceeași piesă în același timp, iar skip-ul și pauza se aplică tuturor. Are și un **voice chat ultra-ușor pentru gameri**.
 
