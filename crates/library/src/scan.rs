@@ -3,7 +3,6 @@
 use crate::{LibraryError, Result};
 use lofty::prelude::*;
 use natrix_core::TrackId;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -102,29 +101,44 @@ pub(crate) fn read_tags(path: &Path) -> Result<FileTags> {
 /// Includem și rata de eșantionare + numărul de canale în hash, ca două
 /// fișiere cu aceleași eșantioane dar redate diferit să nu se confunde.
 pub fn hash_audio(path: &Path) -> Result<TrackId> {
-    use rodio::Source;
-
     let decode_err = |message: String| LibraryError::Decode {
         path: path.to_owned(),
         message,
     };
+    let mut decoder = natrix_decode::SourceDecoder::open(path).map_err(|e| decode_err(e.to_string()))?;
 
-    let file = File::open(path)?;
-    let decoder = rodio::Decoder::try_from(file).map_err(|e| decode_err(e.to_string()))?;
-
+    // Antetul hash-ului: rata (u32) și numărul de canale (u16), în același
+    // format ca înainte (când decodam cu rodio), ca ID-urile să nu se schimbe.
     let mut hasher = blake3::Hasher::new();
-    hasher.update(&decoder.sample_rate().get().to_le_bytes());
-    hasher.update(&decoder.channels().get().to_le_bytes());
+    let mut header_done = false;
 
     // Adunăm eșantioanele într-un buffer și le dăm hasher-ului pe bucăți –
     // mult mai rapid decât câte un `update` pentru fiecare eșantion.
     let mut buf: Vec<u8> = Vec::with_capacity(64 * 1024);
-    for sample in decoder {
-        buf.extend_from_slice(&sample.to_le_bytes());
+    let rate = decoder.sample_rate();
+    let declared_channels = decoder.channels();
+    while let Some(block) = decoder.next_block() {
+        if !header_done {
+            let channels = if declared_channels > 0 {
+                declared_channels
+            } else {
+                block.channels
+            };
+            hasher.update(&rate.to_le_bytes());
+            hasher.update(&(channels as u16).to_le_bytes());
+            header_done = true;
+        }
+        for sample in block.samples {
+            buf.extend_from_slice(&sample.to_le_bytes());
+        }
         if buf.len() >= 64 * 1024 {
             hasher.update(&buf);
             buf.clear();
         }
+    }
+    if !header_done {
+        hasher.update(&rate.to_le_bytes());
+        hasher.update(&(declared_channels as u16).to_le_bytes());
     }
     hasher.update(&buf);
 

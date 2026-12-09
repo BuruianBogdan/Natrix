@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 natrix-core = { workspace = true }
+natrix-decode = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }
