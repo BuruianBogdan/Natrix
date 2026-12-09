@@ -40,8 +40,12 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
 - Codul trebuie să treacă `cargo fmt`, `cargo clippy -- -D warnings` și testele înainte de commit.
 - În callback-ul audio în timp real nu se alocă memorie, nu se blochează și nu se folosesc lock-uri.
 - Comunicarea Rust→UI: comenzi pentru request/response, `tauri::ipc::Channel` pentru fluxuri frecvente și evenimente doar pentru notificări rare.
-- **Fără nicio atribuire Claude/AI** în commit-uri, mesaje de commit, PR-uri, cod sau documentație.
-- Lucrul pe fază se face pe un branch `faza-N-...`, cu commit-uri mici și PR către `main`.
+
+## Reguli de lucru
+- Lucrezi întotdeauna pe un **branch nou pentru fiecare sarcină** (ex: `faza-3a-ceas`), niciodată direct pe `main`. Pe `main` ajunge ceva doar prin Pull Request, după ce confirmă Bogdan. Nu faci merge singur.
+- În mesajele de commit, în Pull Request-uri și în cod **nu te menționezi**: fără „Co-Authored-By: Claude”, fără „Generated with Claude Code”, fără semnături sau linkuri de sesiune. Commit-urile apar doar pe numele lui Bogdan.
+- Mesajele de commit sunt **scurte, în română, la imperativ** (ex: „Adaugă sincronizarea ceasului”).
+- Commit-uri mici, câte unul după fiecare pas care funcționează.
 
 ## Comenzi utile
 ```bash
