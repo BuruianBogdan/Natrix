@@ -1,8 +1,8 @@
 //! Scanarea fișierelor: găsire, citire tag-uri, hash audio.
 
 use crate::{LibraryError, Result};
-use natrix_core::TrackId;
 use lofty::prelude::*;
+use natrix_core::TrackId;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
