@@ -5,6 +5,8 @@
 //! trăiește în crate-urile din `crates/`, care nu depind de Tauri.
 
 mod commands;
+mod room;
+mod settings;
 
 use natrix_audio::{AudioEvent, AudioHandle, RodioOutput};
 use std::path::PathBuf;
@@ -29,6 +31,8 @@ pub struct AppState {
     player_channel: Arc<Mutex<Option<Channel<AudioEvent>>>>,
     /// `true` cât timp rulează o scanare (nu pornim două simultan).
     scanning: Arc<AtomicBool>,
+    /// Conexiunea cu serverul, camera curentă și setările locale.
+    net: room::NetState,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -45,7 +49,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            // `NATRIX_DATA_DIR` permite rularea mai multor instanțe pe același
+            // calculator, fiecare cu datele ei (bibliotecă, nume, identitate).
+            let data_dir = match std::env::var_os("NATRIX_DATA_DIR") {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join("library.db");
             tracing::info!("biblioteca: {}", db_path.display());
             let library = natrix_library::Library::open(&db_path)?;
@@ -63,11 +73,19 @@ pub fn run() {
                 audio,
                 player_channel,
                 scanning: Arc::new(AtomicBool::new(false)),
+                net: room::NetState::new(data_dir.join("settings.json")),
             };
             // La pornire re-scanăm folderele în fundal (doar fișierele
             // noi/modificate sunt re-hash-uite, deci e rapid).
             commands::start_scan(app.handle().clone(), &state, None);
             app.manage(state);
+
+            // Ne conectăm la server (dacă avem deja un nume). Clientul de
+            // rețea are nevoie de runtime-ul tokio, deci îl pornim dintr-un task.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().net.start();
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -85,6 +103,15 @@ pub fn run() {
             commands::set_volume,
             commands::next,
             commands::previous,
+            room::get_profile,
+            room::set_display_name,
+            room::set_server_url,
+            room::create_room,
+            room::join_room,
+            room::leave_room,
+            room::get_connection_status,
+            room::get_room,
+            room::subscribe_room,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației Tauri");
