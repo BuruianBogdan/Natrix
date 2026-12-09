@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 /// Cât de des trimitem poziția către UI (4 Hz).
 const POSITION_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Sub această diferență nu facem seek la o comandă programată.
+const SEEK_TOLERANCE: Duration = Duration::from_millis(40);
+
 /// „Înapoi" după mai mult de atâtea secunde repornește piesa curentă
 /// (ca în majoritatea playerelor), altfel sare la piesa anterioară.
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
@@ -41,8 +44,28 @@ pub enum Command {
     SetVolume(f32),
     Next,
     Previous,
+    /// Redare sincronizată (cameră): „la momentul local `at`, fii la
+    /// poziția `position_ms` a piesei `item`, în redare sau în pauză".
+    /// Dacă `at` a trecut deja (mesaj întârziat, intrare târzie), pornim
+    /// imediat, cu poziția mutată înainte cât a întârziat.
+    Schedule(Scheduled),
+    /// Încarcă piesa în pauză, la început (starea Waiting a camerei).
+    /// Răspunde cu `Prepared` sau `Error`.
+    Prepare(QueueItem),
+    /// Deschide dinainte fișierul următor, ca trecerea să fie rapidă.
+    Preload(PathBuf),
     /// Oprește firul audio.
     Shutdown,
+}
+
+/// O comandă de redare programată la un moment exact.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scheduled {
+    pub item: QueueItem,
+    pub position_ms: u64,
+    /// Momentul local (ceas monoton) la care se aplică.
+    pub at: Instant,
+    pub paused: bool,
 }
 
 /// Evenimentele trimise de actor.
@@ -59,6 +82,8 @@ pub enum AudioEvent {
     TrackEnded { track_id: TrackId },
     /// Ceva n-a mers (fișier lipsă, decodare eșuată...). Actorul continuă.
     Error { message: String },
+    /// Piesa cerută cu `Prepare` e încărcată și gata de pornire.
+    Prepared { track_id: TrackId },
 }
 
 /// „Telecomanda" actorului. Se poate clona și trimite oriunde: e doar
@@ -111,6 +136,8 @@ struct Actor<O: Output> {
     paused: bool,
     duration: Duration,
     last_position_sent: Instant,
+    /// Comanda programată care așteaptă momentul ei.
+    pending: Option<Scheduled>,
 }
 
 impl<O: Output> Actor<O> {
@@ -123,6 +150,7 @@ impl<O: Output> Actor<O> {
             paused: false,
             duration: Duration::ZERO,
             last_position_sent: Instant::now(),
+            pending: None,
         }
     }
 
@@ -130,7 +158,13 @@ impl<O: Output> Actor<O> {
     /// ca să trimitem poziția și să observăm sfârșitul piesei.
     fn run(mut self, commands: Receiver<Command>) {
         loop {
-            match commands.recv_timeout(POSITION_INTERVAL / 5) {
+            // Ne trezim fie la tick-ul obișnuit (50 ms), fie exact la
+            // momentul unei comenzi programate, dacă vine mai devreme.
+            let mut timeout = POSITION_INTERVAL / 5;
+            if let Some(p) = &self.pending {
+                timeout = timeout.min(p.at.saturating_duration_since(Instant::now()));
+            }
+            match commands.recv_timeout(timeout) {
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -158,7 +192,10 @@ impl<O: Output> Actor<O> {
                     self.emit_state();
                 }
             }
-            Command::Stop => self.stop(),
+            Command::Stop => {
+                self.pending = None;
+                self.stop();
+            }
             Command::Seek(ms) => {
                 if self.current.is_some() {
                     match self.output.seek(Duration::from_millis(ms)) {
@@ -186,12 +223,73 @@ impl<O: Output> Actor<O> {
                     }
                 }
             }
+            Command::Schedule(s) => self.schedule(s),
+            Command::Prepare(item) => {
+                self.pending = None;
+                if self.load_item(item.clone(), true) {
+                    self.emit(AudioEvent::Prepared { track_id: item.id });
+                }
+            }
+            Command::Preload(path) => self.output.preload(&path),
             Command::Shutdown => {} // tratat în `run`
         }
     }
 
+    /// Primește o comandă programată: încarcă piesa dacă e alta, apoi o
+    /// aplică acum (dacă momentul a trecut) sau o ține până atunci.
+    fn schedule(&mut self, s: Scheduled) {
+        let same_item = self.current.is_some_and(|i| self.queue[i] == s.item);
+        if !same_item && !self.load_item(s.item.clone(), true) {
+            self.pending = None;
+            return;
+        }
+        if s.at <= Instant::now() {
+            self.apply(s);
+        } else {
+            // Până la momentul programat, piesa stă (în pauză dacă abia s-a încărcat).
+            self.pending = Some(s);
+        }
+    }
+
+    /// Execută comanda programată: poziționează piesa și pornește / oprește.
+    fn apply(&mut self, s: Scheduled) {
+        self.pending = None;
+        // Dacă am întârziat (sau am intrat târziu), piesa ar trebui să fie
+        // deja mai departe cu atât.
+        let late = Instant::now().saturating_duration_since(s.at);
+        let target = if s.paused {
+            Duration::from_millis(s.position_ms)
+        } else {
+            Duration::from_millis(s.position_ms) + late
+        };
+        // Seek doar dacă diferența se aude (un seek inutil poate da un mic „clic").
+        let current = self.output.position();
+        let diff = current.abs_diff(target);
+        if diff > SEEK_TOLERANCE
+            && let Err(message) = self.output.seek(target)
+        {
+            self.emit(AudioEvent::Error { message });
+        }
+        if s.paused {
+            self.output.pause();
+        } else {
+            self.output.resume();
+        }
+        self.paused = s.paused;
+        self.emit_state();
+        self.emit_position();
+    }
+
     /// Apelat periodic: sfârșit de piesă + trimiterea poziției.
     fn tick(&mut self) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.at <= Instant::now())
+        {
+            let s = self.pending.take().unwrap();
+            self.apply(s);
+        }
         let Some(i) = self.current else { return };
         if self.paused {
             return;
@@ -205,7 +303,14 @@ impl<O: Output> Actor<O> {
         }
     }
 
+    /// Încarcă o singură piesă (modul cameră: coada o ține serverul).
+    fn load_item(&mut self, item: QueueItem, paused: bool) -> bool {
+        self.queue = vec![item];
+        self.load_index_with(0, paused)
+    }
+
     fn play_queue(&mut self, items: Vec<QueueItem>, start: usize) {
+        self.pending = None;
         self.queue = items;
         if start < self.queue.len() {
             self.advance_from(start);
@@ -228,11 +333,19 @@ impl<O: Output> Actor<O> {
 
     /// Încarcă piesa `index` din coadă. Întoarce `true` dacă a mers.
     fn load_index(&mut self, index: usize) -> bool {
+        self.load_index_with(index, false)
+    }
+
+    fn load_index_with(&mut self, index: usize, paused: bool) -> bool {
         let item = self.queue[index].clone();
-        match self.output.load(&item.path) {
+        match self.output.load(&item.path, paused) {
             Ok(duration) => {
                 self.current = Some(index);
-                self.paused = false;
+                self.paused = paused;
+                // Deschidem dinainte piesa următoare din coadă.
+                if let Some(next) = self.queue.get(index + 1) {
+                    self.output.preload(&next.path.clone());
+                }
                 self.duration = duration.unwrap_or_default();
                 self.emit_state();
                 self.emit_position();
@@ -314,19 +427,20 @@ mod tests {
         finished: bool,
         position: Duration,
         volume: f32,
+        preloaded: Option<PathBuf>,
     }
 
     #[derive(Clone, Default)]
     struct FakeOutput(Arc<Mutex<FakeState>>);
 
     impl Output for FakeOutput {
-        fn load(&mut self, path: &Path) -> Result<Option<Duration>, String> {
+        fn load(&mut self, path: &Path, paused: bool) -> Result<Option<Duration>, String> {
             if path.to_string_lossy().contains("stricat") {
                 return Err("fișier corupt".into());
             }
             let mut s = self.0.lock().unwrap();
             s.loaded = Some(path.to_owned());
-            s.paused = false;
+            s.paused = paused;
             s.finished = false;
             s.position = Duration::ZERO;
             Ok(Some(Duration::from_secs(180)))
@@ -346,6 +460,9 @@ mod tests {
         }
         fn set_volume(&mut self, volume: f32) {
             self.0.lock().unwrap().volume = volume;
+        }
+        fn preload(&mut self, path: &Path) {
+            self.0.lock().unwrap().preloaded = Some(path.to_owned());
         }
         fn position(&self) -> Duration {
             self.0.lock().unwrap().position
@@ -531,5 +648,133 @@ mod tests {
         }
         // 1 imediat la load + ~3 în 800 ms.
         assert!(positions >= 3, "doar {positions} poziții");
+    }
+
+    /// Așteaptă primul eveniment de stare care se potrivește.
+    fn wait_state(
+        rx: &Receiver<AudioEvent>,
+        f: impl Fn(&PlayerState) -> bool,
+    ) -> (PlayerState, Instant) {
+        loop {
+            if let AudioEvent::StateChanged { state } = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("niciun eveniment")
+                && f(&state)
+            {
+                return (state, Instant::now());
+            }
+        }
+    }
+
+    #[test]
+    fn porneste_exact_la_momentul_programat() {
+        let (h, rx, fake) = start();
+        let a = item("a");
+        let at = Instant::now() + Duration::from_millis(150);
+        h.send(Command::Schedule(Scheduled {
+            item: a.clone(),
+            position_ms: 5_000,
+            at,
+            paused: false,
+        }));
+        // Întâi piesa e încărcată în pauză...
+        let (first, _) = wait_state(&rx, |_| true);
+        assert!(matches!(first, PlayerState::Paused { .. }));
+        // ...și pornește abia la momentul programat, de la poziția cerută.
+        let (playing, when) = wait_state(&rx, |s| matches!(s, PlayerState::Playing { .. }));
+        assert!(when >= at, "a pornit cu {:?} prea devreme", at - when);
+        assert!(
+            when - at < Duration::from_millis(30),
+            "întârziere {:?}",
+            when - at
+        );
+        match playing {
+            PlayerState::Playing { position_ms, .. } => {
+                assert!((5_000..5_030).contains(&position_ms))
+            }
+            _ => unreachable!(),
+        }
+        assert!(!fake.0.lock().unwrap().paused);
+    }
+
+    #[test]
+    fn comanda_intarziata_porneste_mai_departe() {
+        let (h, rx, fake) = start();
+        // Momentul a trecut acum 1 s (ex. intrare târzie): piesa trebuie să
+        // fie deja la 5 s + 1 s.
+        h.send(Command::Schedule(Scheduled {
+            item: item("a"),
+            position_ms: 5_000,
+            at: Instant::now() - Duration::from_secs(1),
+            paused: false,
+        }));
+        wait_state(&rx, |s| matches!(s, PlayerState::Playing { .. }));
+        let pos = fake.0.lock().unwrap().position;
+        assert!(
+            (Duration::from_millis(6_000)..Duration::from_millis(6_100)).contains(&pos),
+            "{pos:?}"
+        );
+    }
+
+    #[test]
+    fn pauza_programata_pe_aceeasi_piesa_fara_reincarcare() {
+        let (h, rx, fake) = start();
+        let a = item("a");
+        h.send(Command::Schedule(Scheduled {
+            item: a.clone(),
+            position_ms: 0,
+            at: Instant::now(),
+            paused: false,
+        }));
+        wait_state(&rx, |s| matches!(s, PlayerState::Playing { .. }));
+        fake.0.lock().unwrap().position = Duration::from_millis(2_000);
+        fake.0.lock().unwrap().loaded = None; // dacă s-ar reîncărca, s-ar vedea
+
+        let at = Instant::now() + Duration::from_millis(80);
+        h.send(Command::Schedule(Scheduled {
+            item: a,
+            position_ms: 2_010,
+            at,
+            paused: true,
+        }));
+        let (_, when) = wait_state(&rx, |s| matches!(s, PlayerState::Paused { .. }));
+        assert!(when >= at);
+        let s = fake.0.lock().unwrap();
+        assert!(s.paused);
+        assert!(s.loaded.is_none(), "aceeași piesă nu se reîncarcă");
+        // 10 ms diferență: sub toleranță, deci fără seek.
+        assert_eq!(s.position, Duration::from_millis(2_000));
+    }
+
+    #[test]
+    fn prepare_incarca_in_pauza_si_raspunde() {
+        let (h, rx, fake) = start();
+        let a = item("a");
+        h.send(Command::Prepare(a.clone()));
+        let (state, _) = wait_state(&rx, |_| true);
+        assert!(matches!(state, PlayerState::Paused { position_ms: 0, .. }));
+        loop {
+            match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                AudioEvent::Prepared { track_id } => {
+                    assert_eq!(track_id, a.id);
+                    break;
+                }
+                AudioEvent::Position { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(fake.0.lock().unwrap().paused, "nu pornește singură");
+    }
+
+    #[test]
+    fn preincarca_piesa_urmatoare() {
+        let (h, rx, fake) = start();
+        let (a, b) = (item("a"), item("b"));
+        h.send(Command::PlayQueue {
+            items: vec![a, b.clone()],
+            start: 0,
+        });
+        next_state(&rx);
+        assert_eq!(fake.0.lock().unwrap().preloaded.as_ref(), Some(&b.path));
     }
 }

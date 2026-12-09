@@ -31,7 +31,7 @@
 mod actor;
 mod rodio_output;
 
-pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, spawn};
+pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, spawn};
 pub use rodio_output::RodioOutput;
 
 use natrix_core::TrackId;
@@ -71,9 +71,12 @@ impl PlayerState {
 /// Ieșirea audio, văzută de actor. O implementare redă o singură piesă la
 /// un moment dat; coada și logica „piesa următoare" sunt în actor.
 pub trait Output {
-    /// Încarcă și pornește fișierul (înlocuiește ce era înainte).
-    /// Întoarce durata, dacă decodorul o știe.
-    fn load(&mut self, path: &Path) -> Result<Option<Duration>, String>;
+    /// Încarcă fișierul (înlocuiește ce era înainte) și îl pornește, sau îl
+    /// lasă în pauză la început dacă `paused`. Întoarce durata, dacă o știe.
+    fn load(&mut self, path: &Path, paused: bool) -> Result<Option<Duration>, String>;
+    /// Deschide dinainte fișierul care urmează, ca `load` să fie instant.
+    /// Implicit nu face nimic.
+    fn preload(&mut self, _path: &Path) {}
     fn pause(&mut self);
     fn resume(&mut self);
     /// Oprește și golește.
