@@ -29,6 +29,7 @@
 //! nu au nevoie de placă de sunet (merg și în CI).
 
 mod actor;
+pub mod native;
 mod rodio_output;
 
 pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, SyncReport, spawn};

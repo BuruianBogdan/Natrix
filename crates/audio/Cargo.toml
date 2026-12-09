@@ -7,6 +7,10 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+natrix-decode = { workspace = true }
+cpal = { workspace = true }
+rubato = { workspace = true }
+rtrb = { workspace = true }
 serde = { workspace = true }
 natrix-core = { workspace = true }
 natrix-sync = { workspace = true }
