@@ -1,7 +1,8 @@
 <script lang="ts">
   // Bara de player de jos: copertă, titlu, controale, progres, volum.
-  import { api, formatTime } from "./api";
+  import { formatTime } from "./api";
   import { player } from "./player.svelte";
+  import { rooms } from "./room.svelte";
   import Logo from "./Logo.svelte";
   import SnakeProgress from "./SnakeProgress.svelte";
 
@@ -9,38 +10,68 @@
   let dragging = $state(false);
   let dragValue = $state(0);
   let shown = $derived(dragging ? dragValue : player.position);
-  let idle = $derived(player.state.state === "Idle");
+
+  // În cameră, starea vine de la cameră; altfel de la playerul local.
+  let inRoom = $derived(rooms.inRoom);
+  let item = $derived(rooms.currentItem);
+  let missing = $derived(!!item && rooms.isMissing(item.id));
+  let waiting = $derived(!!rooms.playback?.waiting);
+  let playing = $derived(inRoom ? player.roomPlaying : player.isPlaying);
+  let idle = $derived(inRoom ? !rooms.playback : player.state.state === "Idle");
+  let canPlay = $derived(inRoom ? rooms.canControl && (!!rooms.playback || (rooms.room?.queue.length ?? 0) > 0) : !idle);
+  let controls = $derived(inRoom ? rooms.canControl && !idle : !idle);
+  // Titlul: din biblioteca mea dacă am piesa, altfel din coada camerei.
+  let title = $derived(
+    inRoom && item && (missing || !player.current) ? item.track.title : (player.current?.title ?? "Nimic nu se redă"),
+  );
+  let artist = $derived(
+    inRoom && item && (missing || !player.current) ? (item.track.artist ?? "") : (player.current?.artist ?? ""),
+  );
 </script>
 
 <footer class="player">
   <div class="now">
     <div class="cover">
-      {#if player.coverUrl}
+      {#if player.coverUrl && !missing}
         <img src={player.coverUrl} alt="Copertă" />
       {:else}
         <Logo size={34} />
       {/if}
     </div>
     <div class="meta">
-      <div class="title">{player.current?.title ?? "Nimic nu se redă"}</div>
-      <div class="muted">{player.current?.artist ?? ""}</div>
+      <div class="title">{title}</div>
+      <div class="muted">
+        {#if missing}
+          <span class="badge" title="Nu ai piesa în bibliotecă: la tine e liniște până la următoarea.">Lipsește la tine</span>
+        {:else if waiting}
+          <span class="loading">Se încarcă la toți…</span>
+        {:else}
+          {artist}
+        {/if}
+      </div>
+      {#if inRoom}<div class="room-tag">🐍 camera {rooms.room?.code}</div>{/if}
     </div>
   </div>
 
   <div class="center">
     <div class="controls">
-      <button class="icon" title="Înapoi" disabled={idle} onclick={() => api.previous()}>⏮</button>
-      <button class="icon play" title="Play/Pauză (Space)" disabled={idle} onclick={() => player.togglePlay()}>
-        {player.isPlaying ? "⏸" : "▶"}
+      <button class="icon" title="Înapoi" disabled={!controls} onclick={() => player.previous()}>⏮</button>
+      <button
+        class="icon play"
+        title={inRoom && !rooms.canControl ? "Doar host-ul controlează redarea" : "Play/Pauză (Space)"}
+        disabled={!canPlay || waiting}
+        onclick={() => player.togglePlay()}
+      >
+        {playing ? "⏸" : "▶"}
       </button>
-      <button class="icon" title="Înainte" disabled={idle} onclick={() => api.next()}>⏭</button>
+      <button class="icon" title="Înainte" disabled={!controls} onclick={() => player.next()}>⏭</button>
     </div>
     <div class="progress">
       <span class="time">{formatTime(shown)}</span>
       <SnakeProgress
         value={shown}
         max={player.duration}
-        disabled={idle}
+        disabled={!controls || missing || waiting}
         oninput={(v) => {
           dragging = true;
           dragValue = v;
@@ -161,6 +192,23 @@
   }
   .volume input {
     width: 110px;
+  }
+  .badge {
+    font-size: 0.7rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: #4a1f1c;
+    color: #f2a59f;
+    border: 1px solid #7a2f29;
+  }
+  .loading {
+    color: var(--accent);
+    font-size: 0.8rem;
+  }
+  .room-tag {
+    font-size: 0.7rem;
+    color: var(--green);
+    margin-top: 0.1rem;
   }
   .toast {
     position: absolute;
