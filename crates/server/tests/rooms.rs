@@ -396,18 +396,20 @@ async fn acelasi_token_aceeasi_identitate_si_ping() {
     let first = match a.recv().await {
         ServerMessage::Pong {
             client_time_ms,
-            server_time_ms,
+            server_recv_ms,
+            server_send_ms,
         } => {
             assert_eq!(client_time_ms, 42);
-            server_time_ms
+            assert!(server_send_ms >= server_recv_ms, "t2 ≥ t1");
+            server_recv_ms
         }
         other => panic!("{other:?}"),
     };
     tokio::time::sleep(Duration::from_millis(30)).await;
     a.send(ClientMessage::Ping { client_time_ms: 43 }).await;
     match a.recv().await {
-        ServerMessage::Pong { server_time_ms, .. } => {
-            assert!(server_time_ms >= first + 30, "ceasul serverului avansează")
+        ServerMessage::Pong { server_recv_ms, .. } => {
+            assert!(server_recv_ms >= first + 30, "ceasul serverului avansează")
         }
         other => panic!("{other:?}"),
     }
@@ -430,4 +432,18 @@ async fn health() {
     tcp.read_to_string(&mut body).await.unwrap();
     assert!(body.starts_with("HTTP/1.1 200"));
     assert!(body.contains(r#""status":"ok""#));
+}
+
+#[tokio::test]
+async fn room_joined_contine_ancora_de_redare() {
+    let url = default_server().await;
+    let mut ana = TestClient::connect(&url, "Ana", None).await;
+    let mut bob = TestClient::connect(&url, "Bob", None).await;
+    let code = ana.create_room().await;
+    // Cine intră primește ancora camerei (deocamdată nu se redă nimic).
+    bob.send(ClientMessage::JoinRoom { code }).await;
+    match bob.recv().await {
+        ServerMessage::RoomJoined { playback, .. } => assert_eq!(playback, None),
+        other => panic!("{other:?}"),
+    }
 }

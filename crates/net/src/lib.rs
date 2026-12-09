@@ -4,8 +4,9 @@
 //!
 //! - **reconectare automată** cu backoff exponențial (0,5 s, 1 s, 2 s … max 10 s);
 //! - după reconectare **reintră singur în camera** în care era;
-//! - trimite `Ping` la fiecare 2 secunde și păstrează RTT-ul măsurat
-//!   (în Faza 3 îl folosim la sincronizarea ceasului).
+//! - sincronizează ceasul cu serverul prin Ping/Pong (vezi `natrix-sync`):
+//!   Ping la fiecare secundă imediat după conectare, apoi la 10 secunde după
+//!   ce estimarea s-a stabilizat; expune offset-ul și RTT-ul.
 //!
 //! Totul rulează pe un task tokio în fundal. Din afară folosești doar
 //! [`NetClient`] (comenzi) și fluxul de [`NetEvent`]-uri.
@@ -28,8 +29,10 @@
 mod session;
 
 use natrix_protocol::ServerMessage;
+use natrix_sync::ClockSync;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// Cu ce se conectează clientul.
@@ -57,14 +60,20 @@ pub enum ConnectionState {
 }
 
 /// Instantaneu al conexiunii.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionStatus {
     pub state: ConnectionState,
     /// Ultimul RTT măsurat, în ms.
     pub rtt_ms: Option<u64>,
-    /// Cel mai mic RTT din ultimele 8 măsurători (cel mai „curat", fără
-    /// cozi de așteptare în rețea; vezi modelul SyncPlay din docs/PLAN.md).
+    /// RTT-ul eșantionului folosit pentru ceas (practic cel mai mic din
+    /// ultimele 8; vezi `natrix_sync::ClockSync`).
     pub min_rtt_ms: Option<u64>,
+    /// Cu cât e ceasul serverului înaintea ceasului local al clientului (ms).
+    pub offset_ms: Option<f64>,
+    /// Eroarea maximă posibilă a offset-ului (ms).
+    pub offset_error_ms: Option<f64>,
+    /// `true` după ce estimarea ceasului s-a stabilizat (≥ 5 eșantioane).
+    pub clock_synced: bool,
     /// Camera curentă, dacă există.
     pub room: Option<String>,
     /// ID-ul public al dispozitivului, după `Welcome`.
@@ -100,11 +109,28 @@ pub(crate) enum NetCommand {
     Shutdown,
 }
 
+/// Starea împărțită între telecomandă și task-ul din fundal.
+#[derive(Debug)]
+pub(crate) struct Shared {
+    pub status: Mutex<ConnectionStatus>,
+    pub clock: Mutex<ClockSync>,
+    /// Originea ceasului local (monoton). Toți timpii locali din Ping/Pong
+    /// sunt milisecunde de la acest moment.
+    pub origin: Instant,
+}
+
+impl Shared {
+    /// Ora locală, în ms de la `origin`.
+    pub fn local_now_ms(&self) -> f64 {
+        self.origin.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
 /// „Telecomanda" clientului. Când e distrusă (drop), conexiunea se închide.
 #[derive(Debug)]
 pub struct NetClient {
     commands: mpsc::UnboundedSender<NetCommand>,
-    status: Arc<Mutex<ConnectionStatus>>,
+    shared: Arc<Shared>,
 }
 
 impl NetClient {
@@ -113,19 +139,26 @@ impl NetClient {
     pub fn connect(config: NetConfig) -> (Self, mpsc::UnboundedReceiver<NetEvent>) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (evt_tx, evt_rx) = mpsc::unbounded_channel();
-        let status = Arc::new(Mutex::new(ConnectionStatus {
-            state: ConnectionState::Connecting,
-            rtt_ms: None,
-            min_rtt_ms: None,
-            room: None,
-            device_id: None,
-            last_error: None,
-        }));
-        tokio::spawn(session::run(config, cmd_rx, evt_tx, Arc::clone(&status)));
+        let shared = Arc::new(Shared {
+            status: Mutex::new(ConnectionStatus {
+                state: ConnectionState::Connecting,
+                rtt_ms: None,
+                min_rtt_ms: None,
+                offset_ms: None,
+                offset_error_ms: None,
+                clock_synced: false,
+                room: None,
+                device_id: None,
+                last_error: None,
+            }),
+            clock: Mutex::new(ClockSync::default()),
+            origin: Instant::now(),
+        });
+        tokio::spawn(session::run(config, cmd_rx, evt_tx, Arc::clone(&shared)));
         (
             Self {
                 commands: cmd_tx,
-                status,
+                shared,
             },
             evt_rx,
         )
@@ -153,7 +186,32 @@ impl NetClient {
 
     /// Starea curentă a conexiunii.
     pub fn status(&self) -> ConnectionStatus {
-        self.status.lock().unwrap().clone()
+        self.shared.status.lock().unwrap().clone()
+    }
+
+    /// Ora estimată a serverului ACUM (ms pe ceasul lui monoton), sau
+    /// `None` dacă încă n-am măsurat ceasul.
+    pub fn server_now_ms(&self) -> Option<u64> {
+        let local = self.shared.local_now_ms();
+        let server = self.shared.clock.lock().unwrap().local_to_server(local)?;
+        Some(server.max(0.0) as u64)
+    }
+
+    /// Momentul local (un `Instant`) care corespunde orei de server date.
+    /// Cu el, în Faza 3B, playerul va porni piesa exact „la ora X de server".
+    pub fn local_instant_for(&self, server_ms: u64) -> Option<Instant> {
+        let local_ms = self
+            .shared
+            .clock
+            .lock()
+            .unwrap()
+            .server_to_local(server_ms as f64)?;
+        let offset = Duration::from_secs_f64(local_ms.abs() / 1000.0);
+        if local_ms >= 0.0 {
+            self.shared.origin.checked_add(offset)
+        } else {
+            self.shared.origin.checked_sub(offset)
+        }
     }
 }
 

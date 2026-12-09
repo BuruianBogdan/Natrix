@@ -26,7 +26,20 @@
     }
   });
 
-  let title = $derived(rooms.status?.last_error ?? rooms.profile?.server_url ?? "");
+  // La hover: serverul și, după sincronizare, offset-ul ceasului cu eroarea maximă.
+  let title = $derived.by(() => {
+    const s = rooms.status;
+    if (s?.last_error) return s.last_error;
+    const lines = [rooms.profile?.server_url ?? ""];
+    if (s?.offset_ms != null) {
+      const sign = s.offset_ms >= 0 ? "+" : "−";
+      lines.push(
+        `Ceas server: ${sign}${Math.abs(s.offset_ms).toFixed(1)} ms ±${(s.offset_error_ms ?? 0).toFixed(1)} ms` +
+          (s.clock_synced ? "" : " (se sincronizează…)"),
+      );
+    }
+    return lines.join("\n");
+  });
 </script>
 
 <span class="badge" {title}>

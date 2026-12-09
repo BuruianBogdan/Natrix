@@ -46,7 +46,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 │   ├── library/          # biblioteca locală: scanare, tag-uri, hash, SQLite
 │   ├── audio/            # motorul audio: actor pe fir propriu, coadă de redare
 │   ├── protocol/         # mesajele client ↔ server
-│   ├── net/              # clientul de rețea: WebSocket, reconectare, ping
+│   ├── sync/             # sincronizare: offset de ceas (NTP), ancora de redare
+│   ├── net/              # clientul de rețea: WebSocket, reconectare, ceas
 │   └── server/           # serverul: camere, coduri de invitație, SQLite
 ├── docs/PLAN.md          # planul complet
 └── .github/workflows/    # CI

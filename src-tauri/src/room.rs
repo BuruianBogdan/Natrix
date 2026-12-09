@@ -4,7 +4,7 @@
 use crate::AppState;
 use crate::settings::Settings;
 use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent};
-use natrix_protocol::{Member, ServerMessage, normalize_code};
+use natrix_protocol::{Member, RoomPlayback, ServerMessage, normalize_code};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,8 @@ pub struct RoomView {
     pub code: String,
     pub members: Vec<Member>,
     pub host_id: String,
+    /// Ancora de redare a camerei (`None` = nu se redă nimic).
+    pub playback: Option<RoomPlayback>,
 }
 
 /// Tot ce ține de rețea în `AppState`.
@@ -126,11 +128,13 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
             code,
             members,
             host_id,
+            playback,
         } => {
             *room = Some(RoomView {
                 code: code.clone(),
                 members: members.clone(),
                 host_id: host_id.clone(),
+                playback: playback.clone(),
             })
         }
         ServerMessage::RoomLeft => *room = None,

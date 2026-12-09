@@ -83,7 +83,7 @@ class RoomStore {
     const r = this.room;
     switch (m.type) {
       case "RoomJoined":
-        this.room = { code: m.code, members: m.members, host_id: m.host_id };
+        this.room = { code: m.code, members: m.members, host_id: m.host_id, playback: m.playback };
         break;
       case "RoomLeft":
         this.room = null;

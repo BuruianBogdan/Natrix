@@ -1,0 +1,10 @@
+[package]
+name = "natrix-sync"
+description = "Logica de sincronizare: offset de ceas (NTP/SyncPlay) și ancora de redare. Fără rețea, fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+natrix-protocol = { workspace = true }

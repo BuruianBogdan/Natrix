@@ -25,7 +25,7 @@
 //! vor fi serializate natural și vor primi un `state_version` crescător.
 
 use crate::registry::Registry;
-use natrix_protocol::{DeviceId, Member, ServerMessage};
+use natrix_protocol::{DeviceId, Member, RoomPlayback, ServerMessage};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -120,6 +120,11 @@ struct Room {
     timings: RoomTimings,
     /// Crește ori de câte ori camera devine goală (sau nu mai e goală).
     empty_epoch: u64,
+    /// Ancora de redare: ce piesă, din ce poziție, de la ce moment (ceasul
+    /// serverului). `None` = nu se redă nimic. În Faza 3B comenzile
+    /// Play/Pauză/Seek o vor înlocui; deocamdată o trimitem în `RoomJoined`,
+    /// ca orice membru nou să știe de unde să pornească.
+    playback: Option<RoomPlayback>,
     /// Ca să-și programeze singur evenimente (timere).
     self_tx: mpsc::Sender<RoomCmd>,
     registry: Arc<Registry>,
@@ -139,6 +144,7 @@ pub fn spawn_room(
         members: Vec::new(),
         timings,
         empty_epoch: 0,
+        playback: None,
         self_tx: tx.clone(),
         registry,
     };
@@ -300,6 +306,7 @@ impl Room {
                 code: self.code.clone(),
                 members: self.members.iter().map(MemberState::public).collect(),
                 host_id: self.members[0].device_id.clone(),
+                playback: self.playback.clone(),
             });
         }
     }
