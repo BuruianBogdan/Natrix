@@ -15,7 +15,7 @@ license = "MIT"
 [workspace.dependencies]
 # Crate-uri interne
 natrix-core = { path = "crates/core" }
-# natrix-protocol = { path = "crates/protocol" }  # se activează în Faza 2 (client + server)
+natrix-protocol = { path = "crates/protocol" }
 natrix-audio = { path = "crates/audio" }
 natrix-library = { path = "crates/library" }
 
