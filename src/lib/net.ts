@@ -8,10 +8,21 @@ export interface Member {
   connected: boolean; // false = deconectat, dar încă în perioada de grație (60 s)
 }
 
+/** Ancora de redare a camerei (crates/protocol: RoomPlayback). */
+export interface RoomPlayback {
+  track_id: string;
+  queue_item_id: string;
+  position_ms: number;
+  at_server_ms: number; // ceasul serverului
+  paused: boolean;
+  version: number;
+}
+
 export interface RoomView {
   code: string;
   members: Member[];
   host_id: string;
+  playback: RoomPlayback | null;
 }
 
 export type ConnectionState = "Connecting" | "Connected" | "Reconnecting" | "Failed";
@@ -20,6 +31,9 @@ export interface ConnectionStatus {
   state: ConnectionState;
   rtt_ms: number | null;
   min_rtt_ms: number | null;
+  offset_ms: number | null; // ceas_server ≈ ceas_local + offset
+  offset_error_ms: number | null;
+  clock_synced: boolean;
   room: string | null;
   device_id: string | null;
   last_error: string | null;
@@ -28,13 +42,13 @@ export interface ConnectionStatus {
 /** Mesajele serverului (crates/protocol: ServerMessage, tag "type"). */
 export type ServerMessage =
   | { type: "Welcome"; device_id: string; device_token: string }
-  | { type: "RoomJoined"; code: string; members: Member[]; host_id: string }
+  | { type: "RoomJoined"; code: string; members: Member[]; host_id: string; playback: RoomPlayback | null }
   | { type: "MemberJoined"; member: Member }
   | { type: "MemberUpdated"; member: Member }
   | { type: "MemberLeft"; device_id: string }
   | { type: "HostChanged"; host_id: string }
   | { type: "RoomLeft" }
-  | { type: "Pong"; client_time_ms: number; server_time_ms: number }
+  | { type: "Pong"; client_time_ms: number; server_recv_ms: number; server_send_ms: number }
   | { type: "Error"; code: string; message: string };
 
 /** Evenimentele clientului de rețea (crates/net: NetEvent, tag "kind"). */

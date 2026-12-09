@@ -30,11 +30,18 @@ struct Client {
 pub async fn handle_socket(socket: WebSocket, state: AppState) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMessage>();
+    let started = state.started;
 
     // Task-ul de scriere: tot ce intră în canal pleacă pe WebSocket.
     // Se termină când toate capetele `tx` dispar (conexiunea și camera).
     let writer = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
+        while let Some(mut msg) = rx.recv().await {
+            // t2 se pune ACUM, chiar înainte de trimitere, nu când a fost
+            // pus Pong-ul în coadă: așa timpul petrecut în coadă nu e
+            // socotit drept „drum prin rețea" la estimarea offset-ului.
+            if let ServerMessage::Pong { server_send_ms, .. } = &mut msg {
+                *server_send_ms = started.elapsed().as_millis() as u64;
+            }
             if sink
                 .send(Message::Text(msg.to_json().into()))
                 .await
@@ -54,6 +61,8 @@ pub async fn handle_socket(socket: WebSocket, state: AppState) {
     tracing::info!(device_id = %client.device_id, name = %client.name, "client conectat");
 
     while let Some(Ok(frame)) = stream.next().await {
+        // t1 pentru Ping: momentul în care a sosit mesajul, înainte de orice procesare.
+        let received_ms = state.started.elapsed().as_millis() as u64;
         let text = match frame {
             Message::Text(t) => t,
             Message::Close(_) => break,
@@ -61,7 +70,7 @@ pub async fn handle_socket(socket: WebSocket, state: AppState) {
             _ => continue,
         };
         match ClientMessage::from_json(&text) {
-            Ok(msg) => handle_message(msg, &mut client, &state).await,
+            Ok(msg) => handle_message(msg, received_ms, &mut client, &state).await,
             Err(e) => send(
                 &client.tx,
                 ErrorCode::BadMessage,
@@ -161,7 +170,12 @@ async fn handshake(
     })
 }
 
-async fn handle_message(msg: ClientMessage, client: &mut Client, state: &AppState) {
+async fn handle_message(
+    msg: ClientMessage,
+    received_ms: u64,
+    client: &mut Client,
+    state: &AppState,
+) {
     match msg {
         ClientMessage::Hello { .. } => send(
             &client.tx,
@@ -171,7 +185,9 @@ async fn handle_message(msg: ClientMessage, client: &mut Client, state: &AppStat
         ClientMessage::Ping { client_time_ms } => {
             let _ = client.tx.send(ServerMessage::Pong {
                 client_time_ms,
-                server_time_ms: state.started.elapsed().as_millis() as u64,
+                server_recv_ms: received_ms,
+                // Completat de task-ul de scriere chiar înainte de trimitere.
+                server_send_ms: received_ms,
             });
         }
         ClientMessage::CreateRoom => {

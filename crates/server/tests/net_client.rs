@@ -8,6 +8,11 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 async fn start_server() -> (String, tokio::task::JoinHandle<()>) {
+    let (url, task, _) = start_server_with_state().await;
+    (url, task)
+}
+
+async fn start_server_with_state() -> (String, tokio::task::JoinHandle<()>, AppState) {
     let config = Config {
         database_url: "sqlite::memory:".into(),
         ..Config::default()
@@ -15,8 +20,9 @@ async fn start_server() -> (String, tokio::task::JoinHandle<()>) {
     let state = AppState::new(&config).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let task = tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
-    (format!("ws://{addr}/ws"), task)
+    let served = state.clone();
+    let task = tokio::spawn(async move { axum::serve(listener, router(served)).await.unwrap() });
+    (format!("ws://{addr}/ws"), task, state)
 }
 
 fn client(url: &str, name: &str) -> (NetClient, UnboundedReceiver<NetEvent>) {
@@ -195,4 +201,48 @@ async fn reconectare_automata_si_reintrare_in_camera() {
     assert_eq!(ana.status().state, ConnectionState::Connected);
     assert_eq!(ana.status().room.as_deref(), Some(code.as_str()));
     assert_eq!(ana.status().device_id.as_deref(), Some(ana_id.as_str()));
+}
+
+#[tokio::test]
+async fn ceasul_clientului_se_sincronizeaza_cu_serverul() {
+    let (url, _server, state) = start_server_with_state().await;
+    // Pornim clientul puțin după server, ca ceasurile să difere clar.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (client, _rx) = client(&url, "Ana");
+
+    // Ping la 1 s până la 5 eșantioane => stabil în ~4–5 s.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !client.status().clock_synced {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("ceasul nu s-a stabilizat");
+
+    let status = client.status();
+    let offset = status.offset_ms.unwrap();
+    assert!(
+        offset >= 250.0,
+        "serverul a pornit cu ~300 ms înainte: {offset}"
+    );
+
+    // Ora de server estimată de client = ora reală a serverului (localhost:
+    // RTT sub 1 ms, deci eroarea vine doar din rotunjirea la ms).
+    for _ in 0..5 {
+        let estimated = client.server_now_ms().unwrap() as i64;
+        let actual = state.server_time_ms() as i64;
+        assert!(
+            (estimated - actual).abs() <= 2,
+            "estimat {estimated}, real {actual}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Și invers: ora de server de peste 500 ms corespunde unui moment local de peste ~500 ms.
+    let target = state.server_time_ms() + 500;
+    let when = client.local_instant_for(target).unwrap();
+    let in_ms = when
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis() as i64;
+    assert!((in_ms - 500).abs() <= 3, "peste {in_ms} ms");
 }

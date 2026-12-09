@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 natrix-protocol = { workspace = true }
+natrix-sync = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }

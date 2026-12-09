@@ -28,8 +28,14 @@ async fn main() {
         match event {
             NetEvent::Status { status } => {
                 println!(
-                    "[conexiune] {:?}, ping {:?} ms",
-                    status.state, status.rtt_ms
+                    "[conexiune] {:?}, ping {:?} ms, offset ceas {} ms ±{} (stabil: {})",
+                    status.state,
+                    status.rtt_ms,
+                    status.offset_ms.map_or("?".into(), |o| format!("{o:.1}")),
+                    status
+                        .offset_error_ms
+                        .map_or("?".into(), |e| format!("{e:.1}")),
+                    status.clock_synced,
                 );
             }
             NetEvent::Identity { device_id, .. } => {
@@ -47,6 +53,7 @@ async fn main() {
                     code,
                     members,
                     host_id,
+                    ..
                 } => {
                     println!("[cameră] {code}, host {host_id}");
                     for m in members {

@@ -49,6 +49,12 @@ impl AppState {
         })
     }
 
+    /// Ora curentă pe ceasul monoton al serverului (ms de la pornire),
+    /// aceeași ca în `Pong` și în ancorele de redare.
+    pub fn server_time_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
     /// Numărul de camere deschise.
     pub fn room_count(&self) -> usize {
         self.registry.len()

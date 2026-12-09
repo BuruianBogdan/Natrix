@@ -1,24 +1,21 @@
 //! Bucla din fundal a clientului: conectare, sesiune, reconectare.
 
-use crate::{ConnectionState, ConnectionStatus, NetCommand, NetConfig, NetEvent};
+use crate::{ConnectionState, ConnectionStatus, NetCommand, NetConfig, NetEvent, Shared};
 use futures_util::{SinkExt, StreamExt};
 use natrix_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
+use natrix_sync::Sample;
 use rand::RngExt;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-/// Cât de des trimitem Ping.
-const PING_INTERVAL: Duration = Duration::from_secs(2);
-/// Câte măsurători RTT păstrăm (pentru minim).
-const RTT_WINDOW: usize = 8;
 /// Primul și ultimul pas al backoff-ului.
 const BACKOFF_START: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
-/// Dacă serverul nu răspunde deloc atât timp, considerăm conexiunea moartă.
-const DEAD_AFTER: Duration = Duration::from_secs(8);
+/// Dacă un Ping rămâne fără răspuns atât timp, considerăm conexiunea moartă.
+/// (Ping-urile pleacă la 1–10 s; intervalul îl decide `ClockSync`.)
+const PONG_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Cum s-a terminat o sesiune.
 enum SessionEnd {
@@ -36,27 +33,23 @@ enum SessionEnd {
 struct Client {
     config: NetConfig,
     events: mpsc::UnboundedSender<NetEvent>,
-    status: Arc<Mutex<ConnectionStatus>>,
+    /// Starea și ceasul, împărțite cu `NetClient`.
+    shared: Arc<Shared>,
     /// Camera în care VREM să fim; după reconectare reintrăm în ea.
     desired_room: Option<String>,
-    /// Originea ceasului local pentru Ping (monoton, nu ora din perete).
-    clock: Instant,
-    rtts: VecDeque<u64>,
 }
 
 pub(crate) async fn run(
     config: NetConfig,
     mut commands: mpsc::UnboundedReceiver<NetCommand>,
     events: mpsc::UnboundedSender<NetEvent>,
-    status: Arc<Mutex<ConnectionStatus>>,
+    shared: Arc<Shared>,
 ) {
     let mut client = Client {
         config,
         events,
-        status,
+        shared,
         desired_room: None,
-        clock: Instant::now(),
-        rtts: VecDeque::with_capacity(RTT_WINDOW),
     };
     let mut backoff = BACKOFF_START;
     let mut first = true;
@@ -101,6 +94,7 @@ pub(crate) async fn run(
                     s.state = ConnectionState::Reconnecting;
                     s.last_error = Some(reason);
                     s.rtt_ms = None;
+                    s.clock_synced = false;
                 });
             }
         }
@@ -149,9 +143,12 @@ impl Client {
             return SessionEnd::Lost(e);
         }
 
-        let mut ping = tokio::time::interval(PING_INTERVAL);
-        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last_heard = Instant::now();
+        // Conexiune nouă = poate alt drum prin rețea: măsurăm ceasul din nou,
+        // cu Ping-uri dese. Primul Ping pleacă imediat.
+        self.shared.clock.lock().unwrap().reset();
+        let mut next_ping = tokio::time::Instant::now();
+        // Momentul ultimului Ping fără răspuns (pentru detectarea conexiunii moarte).
+        let mut waiting_since: Option<Instant> = None;
 
         loop {
             tokio::select! {
@@ -162,7 +159,6 @@ impl Client {
                         Some(Ok(_)) => continue,
                         Some(Err(e)) => return SessionEnd::Lost(format!("eroare de rețea: {e}")),
                     };
-                    last_heard = Instant::now();
                     let msg = match ServerMessage::from_json(&text) {
                         Ok(m) => m,
                         Err(e) => {
@@ -170,6 +166,9 @@ impl Client {
                             continue;
                         }
                     };
+                    if matches!(msg, ServerMessage::Pong { .. }) {
+                        waiting_since = None;
+                    }
                     if let Some(end) = self.on_server(msg, &mut ws, backoff).await {
                         return end;
                     }
@@ -199,14 +198,19 @@ impl Client {
                         return SessionEnd::Lost(e);
                     }
                 }
-                _ = ping.tick() => {
-                    if last_heard.elapsed() > DEAD_AFTER {
+                _ = tokio::time::sleep_until(next_ping) => {
+                    if waiting_since.is_some_and(|t| t.elapsed() > PONG_TIMEOUT) {
                         return SessionEnd::Lost("serverul nu mai răspunde".into());
                     }
-                    let client_time_ms = self.clock.elapsed().as_millis() as u64;
+                    let client_time_ms = self.shared.local_now_ms() as u64;
                     if let Err(e) = send(&mut ws, &ClientMessage::Ping { client_time_ms }).await {
                         return SessionEnd::Lost(e);
                     }
+                    waiting_since.get_or_insert_with(Instant::now);
+                    // Des la început (1 s), rar după ce ceasul e stabil (10 s).
+                    // Dacă așteptăm un Pong, verificăm din nou mai repede.
+                    let interval = self.shared.clock.lock().unwrap().next_ping_interval();
+                    next_ping = tokio::time::Instant::now() + interval.min(PONG_TIMEOUT);
                 }
             }
         }
@@ -253,17 +257,36 @@ impl Client {
                 self.desired_room = None;
                 self.update(|s| s.room = None);
             }
-            ServerMessage::Pong { client_time_ms, .. } => {
-                let now = self.clock.elapsed().as_millis() as u64;
-                let rtt = now.saturating_sub(*client_time_ms);
-                if self.rtts.len() == RTT_WINDOW {
-                    self.rtts.pop_front();
-                }
-                self.rtts.push_back(rtt);
-                let min = self.rtts.iter().copied().min();
+            ServerMessage::Pong {
+                client_time_ms,
+                server_recv_ms,
+                server_send_ms,
+            } => {
+                // t3: momentul primirii, cât mai aproape de sosire.
+                let t3 = self.shared.local_now_ms() as u64;
+                let sample = Sample {
+                    t0: *client_time_ms,
+                    t1: *server_recv_ms,
+                    t2: *server_send_ms,
+                    t3,
+                };
+                let (rtt, min_rtt, offset, error, synced) = {
+                    let mut clock = self.shared.clock.lock().unwrap();
+                    clock.add(sample);
+                    (
+                        clock.last_rtt_ms(),
+                        clock.min_rtt_ms(),
+                        clock.offset_ms(),
+                        clock.error_bound_ms(),
+                        clock.is_stable(),
+                    )
+                };
                 self.update(|s| {
-                    s.rtt_ms = Some(rtt);
-                    s.min_rtt_ms = min;
+                    s.rtt_ms = rtt.map(|r| r.round() as u64);
+                    s.min_rtt_ms = min_rtt.map(|r| r.round() as u64);
+                    s.offset_ms = offset;
+                    s.offset_error_ms = error;
+                    s.clock_synced = synced;
                 });
                 return None; // nu trimitem fiecare Pong mai departe
             }
@@ -295,7 +318,7 @@ impl Client {
     /// Modifică starea și anunță aplicația.
     fn update(&self, f: impl FnOnce(&mut ConnectionStatus)) {
         let status = {
-            let mut s = self.status.lock().unwrap();
+            let mut s = self.shared.status.lock().unwrap();
             f(&mut s);
             s.clone()
         };
