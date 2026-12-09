@@ -105,7 +105,8 @@ pub fn hash_audio(path: &Path) -> Result<TrackId> {
         path: path.to_owned(),
         message,
     };
-    let mut decoder = natrix_decode::SourceDecoder::open(path).map_err(|e| decode_err(e.to_string()))?;
+    let mut decoder =
+        natrix_decode::SourceDecoder::open(path).map_err(|e| decode_err(e.to_string()))?;
 
     // Antetul hash-ului: rata (u32) și numărul de canale (u16), în același
     // format ca înainte (când decodam cu rodio), ca ID-urile să nu se schimbe.

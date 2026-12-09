@@ -157,10 +157,11 @@ impl Feeder {
             // Lucrăm cât avem ce face; când ring-ul e plin (sau n-avem
             // piesă), așteptăm puțin o comandă.
             let busy = self.pump();
+            // Cu 0,5 s în ring, o verificare la 10 ms e mai mult decât suficientă.
             let wait = if busy {
                 Duration::ZERO
             } else {
-                Duration::from_millis(5)
+                Duration::from_millis(10)
             };
             match commands.recv_timeout(wait) {
                 Ok(FeedCmd::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
@@ -449,12 +450,18 @@ impl Feeder {
     }
 }
 
-/// Resampler-ul: sinc de calitate bună, cu viteză ajustabilă ±10%.
+/// Resampler-ul: sinc cu 64 de coeficienți și interpolare liniară între
+/// punctele tabelei (supraeșantionată de 128 de ori). Am măsurat variantele
+/// (CPU dintr-un nucleu, redând AAC la 48 kHz): sinc 128 + cubic 2,6%,
+/// sinc 64 + cubic 1,9%, sinc 64 + liniar 1,5%, rodio 1,3%. Varianta aleasă
+/// e aproape la fel de ieftină ca rodio, dar e un filtru „adevărat" (fără
+/// aliasing audibil la frecvențe înalte, spre deosebire de interpolarea
+/// liniară simplă din rodio). Viteza e ajustabilă ±10%.
 fn make_resampler(ratio: f64, speed: f64) -> Result<Async<f32>, String> {
-    let params = SincInterpolationParameters::new(128, WindowFunction::BlackmanHarris2)
-        .f_cutoff(0.95)
+    let params = SincInterpolationParameters::new(64, WindowFunction::BlackmanHarris2)
+        .f_cutoff(0.925)
         .oversampling_factor(128)
-        .interpolation(SincInterpolationType::Cubic);
+        .interpolation(SincInterpolationType::Linear);
     let mut r = Async::<f32>::new_sinc(ratio, MAX_RELATIVE, &params, CHUNK, 2, FixedAsync::Input)
         .map_err(|e| format!("nu pot crea resampler-ul: {e}"))?;
     if (speed - 1.0).abs() > 1e-9 {
