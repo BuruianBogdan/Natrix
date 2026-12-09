@@ -1,13 +1,26 @@
 <script lang="ts">
-  // Ecranul principal: biblioteca sus, player-ul jos.
+  // Ecranul principal: bara laterală, ecranul curent și player-ul jos.
   import { onMount } from "svelte";
+  import ConnectionBadge from "$lib/ConnectionBadge.svelte";
   import LibraryView from "$lib/LibraryView.svelte";
-  import PlayerBar from "$lib/PlayerBar.svelte";
-  import { player } from "$lib/player.svelte";
   import Logo from "$lib/Logo.svelte";
+  import NameDialog from "$lib/NameDialog.svelte";
+  import PlayerBar from "$lib/PlayerBar.svelte";
+  import RoomsView from "$lib/RoomsView.svelte";
+  import { player } from "$lib/player.svelte";
+  import { rooms } from "$lib/room.svelte";
 
-  onMount(() => {
+  type Screen = "library" | "rooms";
+  let screen = $state<Screen>("library");
+  let ready = $state(false);
+  let editingName = $state(false);
+  // La prima pornire (fără nume salvat) cerem numele înainte de orice.
+  let askName = $derived(ready && (!rooms.profile?.display_name || editingName));
+
+  onMount(async () => {
     player.init();
+    await rooms.init();
+    ready = true;
   });
 
   // Space = play/pauză, dar nu când scrii într-un câmp de text.
@@ -32,15 +45,38 @@
         </div>
       </div>
       <nav>
-        <span class="nav-item active">Bibliotecă</span>
-        <span class="nav-item soon" title="Vine în Faza 2">Camere</span>
+        <button class="nav-item" class:active={screen === "library"} onclick={() => (screen = "library")}>
+          Bibliotecă
+        </button>
+        <button class="nav-item" class:active={screen === "rooms"} onclick={() => (screen = "rooms")}>
+          Camere
+          {#if rooms.room}<span class="pill">{rooms.room.members.length}</span>{/if}
+        </button>
         <span class="nav-item soon" title="Vine în Faza 5">Voce</span>
       </nav>
+      <div class="me">
+        <button class="me-name" title="Schimbă numele" onclick={() => (editingName = true)}>
+          {rooms.profile?.display_name ?? "…"}
+        </button>
+        <ConnectionBadge />
+      </div>
     </aside>
-    <LibraryView />
+    {#if screen === "library"}
+      <LibraryView />
+    {:else}
+      <RoomsView />
+    {/if}
   </div>
   <PlayerBar />
 </div>
+
+{#if askName}
+  <NameDialog onclose={() => (editingName = false)} />
+{/if}
+
+{#if rooms.error}
+  <div class="toast">{rooms.error}</div>
+{/if}
 
 <style>
   /* Tema „Natrix”: verde-măsliniu întunecat ca solzii șarpelui de apă,
@@ -95,6 +131,27 @@
   :global(button.icon:hover:not(:disabled)) {
     color: var(--accent);
   }
+  :global(button.ghost) {
+    background: transparent;
+    border: 1px solid var(--border);
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+  }
+  :global(button.ghost:hover) {
+    border-color: var(--green);
+  }
+  :global(input:not([type])) {
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.55rem 0.8rem;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  :global(input:not([type]):focus) {
+    border-color: var(--accent);
+  }
   :global(input[type="search"]) {
     background: var(--hover);
     border: 1px solid var(--border);
@@ -121,6 +178,8 @@
     min-height: 0;
   }
   .sidebar {
+    display: flex;
+    flex-direction: column;
     width: 200px;
     flex-shrink: 0;
     padding: 1.25rem 1rem;
@@ -151,6 +210,11 @@
     gap: 0.25rem;
   }
   .nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    background: transparent;
     padding: 0.5rem 0.75rem;
     border-radius: 6px;
     font-size: 0.95rem;
@@ -161,7 +225,51 @@
     background: var(--selected);
     box-shadow: inset 3px 0 0 var(--accent);
   }
+  .nav-item:not(.soon):not(.active):hover {
+    color: var(--text);
+    background: var(--hover);
+  }
   .nav-item.soon {
     opacity: 0.45;
+  }
+  .pill {
+    background: var(--green-dark);
+    color: var(--text);
+    font-size: 0.7rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+  }
+  .me {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .me-name {
+    background: transparent;
+    padding: 0;
+    text-align: left;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .me-name:hover {
+    color: var(--accent);
+  }
+  .toast {
+    position: fixed;
+    top: 1rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #4a1f1c;
+    color: #ffd9d4;
+    border: 1px solid #7a2f29;
+    padding: 0.55rem 1rem;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    z-index: 20;
   }
 </style>

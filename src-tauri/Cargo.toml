@@ -26,3 +26,6 @@ tauri-plugin-dialog = "2"
 natrix-library = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+natrix-net = { workspace = true }
+natrix-protocol = { workspace = true }
+tokio = { workspace = true }

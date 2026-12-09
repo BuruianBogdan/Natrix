@@ -13,3 +13,8 @@ vite.config.ts.timestamp-*
 target/
 .idea/
 *.iml
+
+# Baza de date a serverului rulat local
+*.db
+*.db-wal
+*.db-shm

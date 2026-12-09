@@ -1,20 +1,52 @@
-//! Serverul Natrix – deocamdată gol.
+//! Punctul de intrare al serverului. Configurarea vine din variabile de
+//! mediu (vezi `config.rs`):
 //!
-//! În Faza 2 devine un server axum: un task-actor per cameră, WebSocket,
-//! coduri de invitație (vezi docs/PLAN.md).
+//! ```text
+//! NATRIX_PORT=8080 NATRIX_DATABASE=natrix-server.db RUST_LOG=debug cargo run -p natrix-server
+//! ```
+
+use natrix_server::{AppState, Config, serve};
 
 #[tokio::main]
 async fn main() {
-    // `RUST_LOG=debug cargo run -p natrix-server` pentru mai multe detalii.
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,natrix_server=debug".into()),
         )
         .init();
 
-    tracing::info!("natrix-server pornit (schelet Faza 0). Ctrl+C pentru oprire.");
-    tokio::signal::ctrl_c()
-        .await
-        .expect("nu pot asculta Ctrl+C");
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("configurare invalidă: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let state = match AppState::new(&config).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("nu pot deschide baza de date {}: {e}", config.database_url);
+            std::process::exit(1);
+        }
+    };
+
+    let listener = match tokio::net::TcpListener::bind(config.addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("nu pot asculta pe {}: {e}", config.addr);
+            std::process::exit(1);
+        }
+    };
+    tracing::info!(
+        "natrix-server ascultă pe ws://{}/ws (baza: {})",
+        config.addr,
+        config.database_url
+    );
+
+    if let Err(e) = serve(listener, state).await {
+        tracing::error!("serverul s-a oprit cu eroare: {e}");
+    }
     tracing::info!("oprit.");
 }

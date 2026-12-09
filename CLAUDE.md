@@ -16,12 +16,20 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
 ## Structură
 - `src-tauri/`: carcasa Tauri (crate `natrix`, lib `natrix_lib`). DOAR comenzi, pluginuri și `AppState`.
 - `crates/core` (`natrix-core`): `TrackId` (BLAKE3), `Track`, `CoreError` (thiserror).
-- `crates/protocol` (`natrix-protocol`): `ClientMessage` / `ServerMessage`, serde `tag = "type"`.
+- `crates/protocol` (`natrix-protocol`): `ClientMessage` (Hello cu `protocol_version`, CreateRoom, JoinRoom, LeaveRoom, Ping) / `ServerMessage` (Welcome, RoomJoined, MemberJoined/Updated/Left, HostChanged, RoomLeft, Pong, Error cu `ErrorCode`), serde `tag = "type"`. `PROTOCOL_VERSION` se crește la orice schimbare incompatibilă. Codurile de invitație au 6 caractere, fără 0/O/1/I (`normalize_code`).
 - `crates/library` (`natrix-library`): `Library` peste SQLite (rusqlite, WAL): tabelele `folders` și `tracks`. Scanare recursivă, tag-uri cu lofty, `TrackId` = BLAKE3 pe audio DECODAT (rodio doar ca decodor). Re-scanarea sare fișierele cu aceeași dimensiune + mtime. Fiecare fir își deschide propria `Library`.
 - `crates/audio` (`natrix-audio`): actor pe firul `natrix-audio`. Primește `Command` (Play, PlayQueue, Pause, Resume, Stop, Seek, SetVolume, Next, Previous, Shutdown) printr-un mpsc și trimite `AudioEvent` (StateChanged, Position la 4 Hz, TrackEnded, Error). Sunetul e ascuns în trăsătura `Output`: `RodioOutput` în aplicație, un fals în teste (fără placă de sunet). `RodioOutput` creează un `Player` rodio nou per piesă (altfel `get_pos()` rămâne pe piesa veche).
-- `crates/server` (`natrix-server`): binar tokio, devine server axum în Faza 2.
+- `crates/server` (`natrix-server`): este lib + bin, construit pe axum. Rutele sunt `/ws` și `/health`.
+  - Fiecare cameră e un actor (`room.rs`): un task tokio cu inbox mpsc, fără mutex-uri. Host-ul e mereu primul membru din `members`.
+  - `Registry` mapează codul la `RoomHandle` și are un mutex mic, fără `.await` cât e ținut.
+  - Timerele (grație 60 s, cameră goală 5 min) sunt mesaje pe care actorul și le trimite singur, cu „epoch” ca să ignore timerele vechi.
+  - SQLite prin sqlx (migrări în `crates/server/migrations`) păstrează doar dispozitivele (cu hash-ul token-ului) și istoricul camerelor. Starea live stă în memorie.
+  - Configurarea vine din variabile `NATRIX_*` (`config.rs`). Imaginea Docker se construiește cu `crates/server/Dockerfile`.
+  - Testele de integrare sunt în `crates/server/tests`: server pe port aleator, `sqlite::memory:`, timpi scurți. `net_client.rs` folosește un proxy TCP ca să simuleze căderi de rețea.
+- `crates/net` (`natrix-net`): `NetClient::connect` pornește un task tokio cu reconectare (backoff 0,5 s → 10 s, cu jitter), reintrare automată în cameră, Ping la 2 s și RTT (ultimul + minimul din 8). Evenimentele sunt `NetEvent` (Status, Identity, Server), cu tag `kind`. Exemplul `cli` simulează un prieten.
+- `src-tauri/src/room.rs`: comenzile `get_profile`, `set_display_name`, `set_server_url`, `create_room`, `join_room`, `leave_room`, `get_connection_status`, `get_room` și `subscribe_room` (Channel de `NetEvent`). Ține `RoomView` actualizat în Rust. `settings.rs` salvează numele, token-ul și adresa serverului în `settings.json`. `NATRIX_DATA_DIR` schimbă folderul de date (mai multe instanțe), iar `NATRIX_SERVER_URL` schimbă serverul.
 - `src-tauri/src/commands.rs`: comenzile `add_folder`, `get_library`, `search_library`, `get_cover`, `subscribe_player`, `play_track`, `pause`, `resume`, `stop`, `seek`, `set_volume`, `next`, `previous`. Scanarea rulează pe firul `natrix-scan` și anunță prin evenimentele `library://scan-progress` și `library://updated`. Evenimentele player-ului merg prin `Channel`.
-- `src/`: UI SvelteKit (adapter-static, SPA) în Svelte 5 cu runes și TypeScript. `src/lib/api.ts` are tipurile, oglindă a celor din Rust. `player.svelte.ts` e starea reactivă a player-ului (interpolează poziția între tick-uri). Componente: `LibraryView`, `PlayerBar`, `SnakeProgress`, `Logo`.
+- `src/`: UI SvelteKit (adapter-static, SPA) în Svelte 5 cu runes și TypeScript. `src/lib/api.ts` are tipurile, oglindă a celor din Rust. `player.svelte.ts` e starea reactivă a player-ului (interpolează poziția între tick-uri). Componente: `LibraryView`, `PlayerBar`, `SnakeProgress`, `Logo`, `RoomsView` (Lobby + cameră), `NameDialog`, `ConnectionBadge`. `net.ts` și `room.svelte.ts` sunt partea de rețea.
 - Tema vizuală e „șarpe de apă” (Natrix natrix): verde-măsliniu cu accent galben, culorile ca variabile CSS în `src/routes/+page.svelte`. Fără biblioteci UI.
 
 ## Convenții
@@ -42,7 +50,9 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm run check            # svelte-check
-cargo run -p natrix-server
+cargo run -p natrix-server                                   # server pe :8080
+cargo run -p natrix-net --example cli -- Bob [COD]           # un „prieten” de test
+NATRIX_DATA_DIR=/tmp/natrix-2 ./target/debug/natrix          # a doua instanță
 cargo run -p natrix-audio --example play -- a.mp3 b.flac   # motorul audio fără UI
 ```
 

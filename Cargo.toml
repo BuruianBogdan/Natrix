@@ -15,9 +15,10 @@ license = "MIT"
 [workspace.dependencies]
 # Crate-uri interne
 natrix-core = { path = "crates/core" }
-# natrix-protocol = { path = "crates/protocol" }  # se activează în Faza 2 (client + server)
+natrix-protocol = { path = "crates/protocol" }
 natrix-audio = { path = "crates/audio" }
 natrix-library = { path = "crates/library" }
+natrix-net = { path = "crates/net" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }
@@ -34,6 +35,13 @@ lofty = "0.26"
 rusqlite = { version = "0.43", features = ["bundled"] }
 walkdir = "2"
 tempfile = "3"
+
+# Rețea: server și client (Faza 2)
+axum = { version = "0.8", features = ["ws"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+rand = "0.10"
 
 # Profil de release optimizat pentru binar mic (recomandat de Tauri).
 [profile.release]
