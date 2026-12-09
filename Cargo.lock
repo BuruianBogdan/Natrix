@@ -2677,6 +2677,7 @@ dependencies = [
  "rtrb",
  "rubato",
  "serde",
+ "tempfile",
  "tracing",
 ]
 

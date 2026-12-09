@@ -17,3 +17,6 @@ natrix-sync = { workspace = true }
 tracing = { workspace = true }
 # `playback` aduce cpal (ieșirea pe placa de sunet); restul sunt decodoarele.
 rodio = { workspace = true, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

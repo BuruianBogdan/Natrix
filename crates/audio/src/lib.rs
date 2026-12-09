@@ -33,6 +33,7 @@ pub mod native;
 mod rodio_output;
 
 pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, SyncReport, spawn};
+pub use native::{DeviceChoice, NativeOutput, output_devices};
 pub use natrix_sync::DriftConfig;
 pub use rodio_output::RodioOutput;
 
@@ -92,8 +93,21 @@ pub trait Output {
     /// Viteza de redare (1.0 = normal). Folosită de corecția de drift.
     /// Implicit nu face nimic (ieșirile care n-o suportă ignoră corecția fină).
     fn set_speed(&mut self, _rate: f64) {}
-    /// Un „clic" scurt de metronom peste `delay` (asistentul de calibrare).
+    /// Un „clic" scurt de metronom, AUZIT peste `delay` (asistentul de calibrare).
     fn play_click(&mut self, _delay: Duration) {}
+    /// În coada locală piesele se pot lega fără pauză (gapless); în cameră
+    /// nu, pentru că următoarea piesă o pornește serverul.
+    fn set_gapless(&mut self, _gapless: bool) {}
+    /// Latența ieșirii raportată de sistem (deja scăzută din `position()`).
+    fn output_latency(&self) -> Duration {
+        Duration::ZERO
+    }
+    /// Schimbă placa de sunet (`None` = cea implicită).
+    fn set_device(&mut self, _name: Option<String>) -> Result<(), String> {
+        Err("ieșirea curentă nu permite alegerea dispozitivului".into())
+    }
+    /// Apelat periodic de actor (~la 10 ms), pentru treburi de întreținere.
+    fn tick(&mut self) {}
     /// `true` când piesa încărcată s-a terminat.
     fn is_finished(&self) -> bool;
 }

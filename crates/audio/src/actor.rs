@@ -86,6 +86,8 @@ pub enum Command {
     /// căști Bluetooth. Redarea sincronizată pornește cu atât mai devreme,
     /// ca sunetul să AJUNGĂ la urechi în același moment ca la ceilalți.
     SetLatency(i64),
+    /// Alege placa de sunet după nume (`None` = cea implicită a sistemului).
+    SetOutputDevice(Option<String>),
     /// Pragurile corecției de drift.
     SetDriftConfig(DriftConfig),
     /// Metronom pentru calibrare: `count` clicuri la `interval`, începând la `start`.
@@ -141,7 +143,10 @@ pub struct SyncReport {
     pub rate: f64,
     /// `true` dacă tocmai s-a făcut seek pentru corecție.
     pub seeked: bool,
+    /// Offset-ul manual din setări (ex. căști Bluetooth care nu-și raportează latența).
     pub latency_ms: i64,
+    /// Latența ieșirii raportată de sistem, compensată automat (ms).
+    pub output_latency_ms: f64,
 }
 
 /// „Telecomanda" actorului. Se poate clona și trimite oriunde: e doar
@@ -247,10 +252,13 @@ impl<O: Output> Actor<O> {
         match cmd {
             Command::Play(item) => {
                 self.leave_sync();
+                self.output.set_gapless(true);
                 self.play_queue(vec![item], 0)
             }
             Command::PlayQueue { items, start } => {
                 self.leave_sync();
+                // Coada locală: piesele se leagă fără pauză.
+                self.output.set_gapless(true);
                 self.play_queue(items, start)
             }
             Command::Pause => {
@@ -299,14 +307,24 @@ impl<O: Output> Actor<O> {
                     }
                 }
             }
-            Command::Schedule(s) => self.schedule(s),
+            Command::Schedule(s) => {
+                // În cameră, piesa următoare o pornește serverul, nu noi.
+                self.output.set_gapless(false);
+                self.schedule(s)
+            }
             Command::Prepare(item) => {
+                self.output.set_gapless(false);
                 self.pending = None;
                 if self.load_item(item.clone(), true) {
                     self.emit(AudioEvent::Prepared { track_id: item.id });
                 }
             }
             Command::Preload(path) => self.output.preload(&path),
+            Command::SetOutputDevice(name) => {
+                if let Err(message) = self.output.set_device(name) {
+                    self.emit(AudioEvent::Error { message });
+                }
+            }
             Command::SetLatency(ms) => {
                 self.latency_ms = ms;
                 // Reaplicăm linia de timp, ca diferența să se vadă imediat.
@@ -469,10 +487,12 @@ impl<O: Output> Actor<O> {
             rate: self.rate,
             seeked,
             latency_ms: self.latency_ms,
+            output_latency_ms: self.output.output_latency().as_secs_f64() * 1000.0,
         }));
     }
 
     fn tick(&mut self) {
+        self.output.tick();
         if self
             .pending
             .as_ref()

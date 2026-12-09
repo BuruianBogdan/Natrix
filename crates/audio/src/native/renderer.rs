@@ -57,6 +57,9 @@ pub struct Shared {
     pub latency_ns: AtomicU64,
     /// Câte cadre au lipsit (ring gol = decodarea n-a ținut pasul).
     pub underruns: AtomicU64,
+    /// `true` cât timp firul de decodare are o piesă de decodat. Un ring gol
+    /// după ce piesa s-a terminat nu e un „underrun", e doar finalul.
+    pub feeding: AtomicBool,
 }
 
 impl Shared {
@@ -70,6 +73,7 @@ impl Shared {
             volume_bits: AtomicU32::new(1.0f32.to_bits()),
             latency_ns: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            feeding: AtomicBool::new(false),
         }
     }
 
@@ -113,13 +117,14 @@ impl Renderer {
     /// plăcii de sunet. Fără alocări, fără lock-uri, fără așteptări.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
         let channels = channels.max(1);
-        let (paused, volume, flush_to, mut consumed) = {
+        let (paused, volume, flush_to, mut consumed, feeding) = {
             let s = &*self.shared;
             (
                 s.paused.load(Ordering::Relaxed),
                 s.volume(),
                 s.flush_to.load(Ordering::Acquire),
                 s.consumed.load(Ordering::Relaxed),
+                s.feeding.load(Ordering::Relaxed),
             )
         };
         let mut underruns = 0u64;
@@ -149,16 +154,21 @@ impl Renderer {
                 continue;
             }
 
-            // Un cadru de muzică (sau liniște, dacă ring-ul e gol).
-            let (l, r) = if self.music.slots() >= 2 {
-                let l = self.music.pop().unwrap_or(0.0);
-                let r = self.music.pop().unwrap_or(0.0);
-                consumed += 1;
-                (l, r)
-            } else {
-                underruns += 1;
-                (0.0, 0.0)
-            };
+            // Un cadru de muzică. Dacă ring-ul e gol (decodarea n-a ținut
+            // pasul, sau abia pornim), dăm liniște și coborâm volumul la 0:
+            // când revin datele, intră cu rampă, nu cu o pocnitură.
+            if self.music.slots() < 2 {
+                if feeding && !flushing && !paused {
+                    underruns += 1;
+                }
+                self.gain = 0.0;
+                let (al, ar) = self.next_aux();
+                write_frame(frame, al, ar);
+                continue;
+            }
+            let l = self.music.pop().unwrap_or(0.0);
+            let r = self.music.pop().unwrap_or(0.0);
+            consumed += 1;
 
             // Rampa de volum: spre 0 dacă trebuie să tăcem, altfel spre volum.
             let target = if silent { 0.0 } else { volume };
@@ -174,7 +184,9 @@ impl Renderer {
 
         self.shared.consumed.store(consumed, Ordering::Release);
         if underruns > 0 {
-            self.shared.underruns.fetch_add(underruns, Ordering::Relaxed);
+            self.shared
+                .underruns
+                .fetch_add(underruns, Ordering::Relaxed);
         }
     }
 
@@ -355,6 +367,7 @@ mod tests {
     fn ring_gol_inseamna_liniste_si_underrun_nu_avans() {
         let mut rig = rig();
         feed(&mut rig, 100, 0.5);
+        rig.shared.feeding.store(true, Ordering::Relaxed);
         rig.shared.paused.store(false, Ordering::Relaxed);
         render(&mut rig, 300);
         assert_eq!(consumed(&rig), 100, "poziția nu inventează cadre");

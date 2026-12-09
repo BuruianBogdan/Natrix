@@ -45,6 +45,12 @@ impl From<SymError> for DecodeError {
     }
 }
 
+/// Un bloc decodat: eșantioane intercalate + câte canale are.
+pub struct Block<'a> {
+    pub samples: &'a [f32],
+    pub channels: usize,
+}
+
 /// Un fișier deschis pentru decodare.
 pub struct SourceDecoder {
     format: Box<dyn FormatReader>,
@@ -134,7 +140,7 @@ impl SourceDecoder {
 
     /// Următorul bloc de eșantioane intercalate, sau `None` la final.
     /// Pachetele stricate sunt sărite (ca în rodio), nu opresc redarea.
-    pub fn next_block(&mut self) -> Option<&[f32]> {
+    pub fn next_block(&mut self) -> Option<Block<'_>> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
@@ -169,7 +175,10 @@ impl SourceDecoder {
             }
             // Re-împrumut pentru a întoarce felia (după actualizarea `skip_frames`).
             let samples = self.buf.as_ref().unwrap().samples();
-            return Some(&samples[skip..]);
+            return Some(Block {
+                samples: &samples[skip..],
+                channels: self.channels,
+            });
         }
     }
 
@@ -246,7 +255,7 @@ mod tests {
     fn decode_all(d: &mut SourceDecoder) -> Vec<f32> {
         let mut out = vec![];
         while let Some(b) = d.next_block() {
-            out.extend_from_slice(b);
+            out.extend_from_slice(b.samples);
         }
         out
     }
@@ -295,7 +304,7 @@ mod tests {
         let frame = (pos.as_secs_f64() * 48_000.0).round() as u32;
         assert!(frame.abs_diff(59_256) <= 1, "{frame}");
         // Esențial: primul eșantion livrat este EXACT cel de la poziția raportată.
-        let first = d.next_block().unwrap().to_vec();
+        let first = d.next_block().unwrap().samples.to_vec();
         assert!(
             (first[0] - expected(frame, 0)).abs() < 1e-6,
             "primul eșantion după seek"
