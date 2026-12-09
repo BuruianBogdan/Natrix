@@ -2,7 +2,7 @@
   <img src="src-tauri/icons/128x128@2x.png" width="128" alt="Natrix" />
 </p>
 
-<h1 align="center">Natrix</h1>
+<h1 align="center">🐍 Natrix</h1>
 
 <p align="center">Ascultă muzică sincronizat cu prietenii, plus voice chat ușor pentru gameri.</p>
 
