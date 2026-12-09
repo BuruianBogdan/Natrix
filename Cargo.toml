@@ -19,6 +19,7 @@ natrix-protocol = { path = "crates/protocol" }
 natrix-audio = { path = "crates/audio" }
 natrix-library = { path = "crates/library" }
 natrix-net = { path = "crates/net" }
+natrix-sync = { path = "crates/sync" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }

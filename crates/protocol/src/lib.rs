@@ -9,19 +9,24 @@
 //! `#[serde(tag = "type")]` produce JSON de forma
 //! `{"type": "JoinRoom", "code": "K7MPQ2"}`, ușor de citit și de depanat.
 //!
-//! Timpii sunt în milisecunde. `server_time_ms` vine de pe un ceas MONOTON al
-//! serverului (pornește de la 0 la lansarea serverului); în Faza 3 clienții
-//! își vor estima offset-ul față de el prin Ping/Pong (vezi docs/PLAN.md).
+//! Timpii sunt în milisecunde. Timpii serverului (`server_*_ms`, `at_server_ms`)
+//! vin de pe un ceas MONOTON al serverului (pornește de la 0 la lansarea lui).
+//! Fiecare client își estimează offset-ul față de acest ceas prin Ping/Pong
+//! (vezi `natrix-sync` și docs/PLAN.md).
 
 mod code;
 
 pub use code::{CODE_ALPHABET, CODE_LEN, normalize_code};
 
+pub use natrix_core::TrackId;
 use serde::{Deserialize, Serialize};
 
 /// Versiunea curentă a protocolului. O creștem la orice schimbare
 /// incompatibilă a mesajelor.
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// - 1: camere și membri (Faza 2)
+/// - 2: `Pong` cu ambele timestamp-uri ale serverului, `RoomPlayback` (Faza 3)
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Identificatorul public al unui dispozitiv (îl văd ceilalți membri).
 pub type DeviceId = String;
@@ -59,6 +64,36 @@ pub struct Member {
     pub connected: bool,
 }
 
+/// „Ancora de timp" a camerei: tot ce trebuie ca să știi ce se aude ACUM.
+///
+/// În loc să trimitem poziția de redare încontinuu, trimitem o singură dată
+/// un punct de referință: „piesa X era la poziția P exact la momentul T de
+/// pe ceasul serverului". De acolo, oricine calculează singur poziția curentă:
+///
+/// ```text
+/// poziție_acum = position_ms + (server_acum − at_server_ms)   (dacă nu e pauză)
+/// ```
+///
+/// Orice Play/Pauză/Seek/Skip înlocuiește ancora (și crește `version`).
+/// Cine intră târziu primește ancora în `RoomJoined` și pornește direct de
+/// unde trebuie, fără logică specială. Vezi `natrix_sync::current_position`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomPlayback {
+    /// Piesa (hash-ul conținutului audio; fiecare o are local).
+    pub track_id: TrackId,
+    /// Elementul din coada comună (aceeași piesă poate apărea de două ori).
+    pub queue_item_id: String,
+    /// Poziția în piesă la momentul `at_server_ms`.
+    pub position_ms: u64,
+    /// Momentul ancorei, pe ceasul serverului. Poate fi în viitor: așa
+    /// programează serverul o pornire simultană pentru toți.
+    pub at_server_ms: u64,
+    /// În pauză, poziția rămâne `position_ms`.
+    pub paused: bool,
+    /// Crește la fiecare schimbare; clientul ignoră ancore mai vechi.
+    pub version: u64,
+}
+
 /// Coduri de eroare stabile, pe care clientul le poate trata programatic
 /// (mesajul text e doar pentru oameni).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,11 +128,13 @@ pub enum ServerMessage {
         device_id: DeviceId,
         device_token: String,
     },
-    /// Ai intrat (sau ai revenit) într-o cameră: starea ei completă.
+    /// Ai intrat (sau ai revenit) într-o cameră: starea ei completă,
+    /// inclusiv ancora de redare (`None` = nu se redă nimic încă).
     RoomJoined {
         code: String,
         members: Vec<Member>,
         host_id: DeviceId,
+        playback: Option<RoomPlayback>,
     },
     /// Un membru nou a intrat.
     MemberJoined { member: Member },
@@ -109,10 +146,15 @@ pub enum ServerMessage {
     HostChanged { host_id: DeviceId },
     /// Confirmare că ai ieșit din cameră.
     RoomLeft,
-    /// Răspuns la `Ping`.
+    /// Răspuns la `Ping`, cu cele 4 momente ale schimbului în stil NTP:
+    /// `client_time_ms` (t0, trimis de client și întors neschimbat),
+    /// `server_recv_ms` (t1, când a sosit Ping-ul la server) și
+    /// `server_send_ms` (t2, când a plecat Pong-ul). Al patrulea (t3) e
+    /// momentul în care clientul primește Pong-ul.
     Pong {
         client_time_ms: u64,
-        server_time_ms: u64,
+        server_recv_ms: u64,
+        server_send_ms: u64,
     },
     /// Ceva n-a mers; conexiunea rămâne deschisă, cu excepția
     /// `IncompatibleVersion` și `InvalidToken`, după care serverul închide.
@@ -183,7 +225,7 @@ mod tests {
                 device_token: Some("secret".into()),
                 name: "Ana".into(),
             },
-            json!({"type": "Hello", "protocol_version": 1, "device_token": "secret", "name": "Ana"}),
+            json!({"type": "Hello", "protocol_version": 2, "device_token": "secret", "name": "Ana"}),
         );
         check_client(
             ClientMessage::Hello {
@@ -225,10 +267,35 @@ mod tests {
                 code: "K7MPQ2".into(),
                 members: vec![ana()],
                 host_id: "d1".into(),
+                playback: None,
             },
             json!({
                 "type": "RoomJoined", "code": "K7MPQ2", "host_id": "d1",
-                "members": [{"device_id": "d1", "name": "Ana", "connected": true}]
+                "members": [{"device_id": "d1", "name": "Ana", "connected": true}],
+                "playback": null
+            }),
+        );
+        let id = TrackId::from_content(b"piesa");
+        check_server(
+            ServerMessage::RoomJoined {
+                code: "K7MPQ2".into(),
+                members: vec![],
+                host_id: "d1".into(),
+                playback: Some(RoomPlayback {
+                    track_id: id,
+                    queue_item_id: "q1".into(),
+                    position_ms: 1500,
+                    at_server_ms: 42_000,
+                    paused: false,
+                    version: 3,
+                }),
+            },
+            json!({
+                "type": "RoomJoined", "code": "K7MPQ2", "host_id": "d1", "members": [],
+                "playback": {
+                    "track_id": id.to_hex(), "queue_item_id": "q1", "position_ms": 1500,
+                    "at_server_ms": 42000, "paused": false, "version": 3
+                }
             }),
         );
     }
@@ -268,9 +335,10 @@ mod tests {
         check_server(
             ServerMessage::Pong {
                 client_time_ms: 7,
-                server_time_ms: 1234,
+                server_recv_ms: 1234,
+                server_send_ms: 1235,
             },
-            json!({"type": "Pong", "client_time_ms": 7, "server_time_ms": 1234}),
+            json!({"type": "Pong", "client_time_ms": 7, "server_recv_ms": 1234, "server_send_ms": 1235}),
         );
         check_server(
             ServerMessage::error(ErrorCode::RoomNotFound, "nu există"),

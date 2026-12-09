@@ -2671,6 +2671,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "natrix-protocol",
+ "natrix-sync",
  "rand 0.10.5",
  "serde",
  "tokio",
@@ -2682,6 +2683,7 @@ dependencies = [
 name = "natrix-protocol"
 version = "0.1.0"
 dependencies = [
+ "natrix-core",
  "serde",
  "serde_json",
 ]
@@ -2703,6 +2705,13 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "natrix-sync"
+version = "0.1.0"
+dependencies = [
+ "natrix-protocol",
 ]
 
 [[package]]
