@@ -14,10 +14,10 @@ license = "MIT"
 # crate-urile le folosesc cu `nume = { workspace = true }`.
 [workspace.dependencies]
 # Crate-uri interne
-canario-core = { path = "crates/core" }
-# canario-protocol = { path = "crates/protocol" }  # se activează în Faza 2 (client + server)
-canario-audio = { path = "crates/audio" }
-canario-library = { path = "crates/library" }
+natrix-core = { path = "crates/core" }
+# natrix-protocol = { path = "crates/protocol" }  # se activează în Faza 2 (client + server)
+natrix-audio = { path = "crates/audio" }
+natrix-library = { path = "crates/library" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }

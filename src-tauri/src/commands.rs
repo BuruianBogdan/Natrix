@@ -5,9 +5,9 @@
 //! Erorile se întorc ca `String`, pe care JS le primește la `catch`.
 
 use crate::AppState;
-use canario_audio::{AudioEvent, Command, QueueItem};
-use canario_core::TrackId;
-use canario_library::{Library, LibraryTrack, ScanReport};
+use natrix_audio::{AudioEvent, Command, QueueItem};
+use natrix_core::TrackId;
+use natrix_library::{Library, LibraryTrack, ScanReport};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -25,7 +25,7 @@ struct ScanProgress {
 
 #[tauri::command]
 pub fn core_version() -> &'static str {
-    canario_core::VERSION
+    natrix_core::VERSION
 }
 
 // ---------------------------------------------------------------- bibliotecă
@@ -56,7 +56,7 @@ pub fn start_scan(app: AppHandle, state: &AppState, folder: Option<PathBuf>) {
     let scanning = state.scanning.clone();
 
     std::thread::Builder::new()
-        .name("canario-scan".into())
+        .name("natrix-scan".into())
         .spawn(move || {
             let result = (|| {
                 // Conexiune proprie: nu blocăm conexiunea folosită de comenzi.

@@ -1,5 +1,5 @@
 [package]
-name = "canario-library"
+name = "natrix-library"
 description = "Biblioteca locală: scanare foldere, tag-uri, hash BLAKE3, SQLite. Fără Tauri."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-canario-core = { workspace = true }
+natrix-core = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }

@@ -10,7 +10,7 @@ class Player {
   /** Poziția afișată, interpolată între tick-uri (Rust trimite doar de 4x/s). */
   position = $state(0);
   duration = $state(0);
-  volume = $state(Number(localStorage.getItem("canario.volume") ?? "0.8"));
+  volume = $state(Number(localStorage.getItem("natrix.volume") ?? "0.8"));
   current = $state<LibraryTrack | null>(null);
   coverUrl = $state<string | null>(null);
   error = $state<string | null>(null);
@@ -105,7 +105,7 @@ class Player {
 
   setVolume(v: number) {
     this.volume = v;
-    localStorage.setItem("canario.volume", String(v));
+    localStorage.setItem("natrix.volume", String(v));
     return api.setVolume(v);
   }
 }

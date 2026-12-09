@@ -1,5 +1,5 @@
 [package]
-name = "canario-audio"
+name = "natrix-audio"
 description = "Motorul audio (actor pe fir propriu, rodio). Fără Tauri."
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 serde = { workspace = true }
-canario-core = { workspace = true }
+natrix-core = { workspace = true }
 tracing = { workspace = true }
 # `playback` aduce cpal (ieșirea pe placa de sunet); restul sunt decodoarele.
 rodio = { workspace = true, features = ["playback", "flac", "mp3", "mp4", "vorbis", "wav"] }

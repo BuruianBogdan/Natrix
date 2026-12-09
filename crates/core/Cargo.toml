@@ -1,5 +1,5 @@
 [package]
-name = "canario-core"
+name = "natrix-core"
 description = "Tipuri de domeniu comune (piese, ID-uri, erori). Fără Tauri."
 version.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-# 🐤 Canario
+# 🐍 Natrix
 
 Aplicație cross-platform (Windows, macOS, apoi Android/iOS) pentru **ascultat muzică sincronizat cu prietenii**, în stilul Spotify Jam: toată lumea aude aceeași piesă în același timp, iar skip-ul și pauza se aplică tuturor. Are și un **voice chat ultra-ușor pentru gameri**.
 
@@ -13,7 +13,7 @@ Fiecare redă **propria copie locală** a piesei, identificată prin hash-ul con
 ## Structură
 
 ```
-Canario/
+Natrix/
 ├── Cargo.toml          # workspace Cargo (dependențe comune, profil release)
 ├── src/                # UI Svelte + TypeScript
 ├── src-tauri/          # carcasa Tauri (comenzi, pluginuri), cât mai subțire
@@ -43,7 +43,7 @@ npm run tauri dev                               # pornește aplicația în mod d
 cargo test --workspace                          # toate testele Rust
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all                                 # formatare
-cargo run -p canario-server                     # serverul (schelet)
+cargo run -p natrix-server                     # serverul (schelet)
 npm run tauri build                             # build de release
 ```
 

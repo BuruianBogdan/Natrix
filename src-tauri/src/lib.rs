@@ -1,4 +1,4 @@
-//! Carcasa Tauri a aplicației Canario.
+//! Carcasa Tauri a aplicației Natrix.
 //!
 //! Regula de aur: aici stau DOAR comenzile Tauri, pluginurile și starea
 //! aplicației. Logica reală (audio, bibliotecă, mai târziu sincronizare)
@@ -6,7 +6,7 @@
 
 mod commands;
 
-use canario_audio::{AudioEvent, AudioHandle, RodioOutput};
+use natrix_audio::{AudioEvent, AudioHandle, RodioOutput};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -21,7 +21,7 @@ pub struct AppState {
     db_path: PathBuf,
     /// Conexiunea pentru citiri rapide din comenzi (listă, căutare).
     /// Scanările își deschid conexiune proprie pe alt fir (vezi `commands`).
-    library: Mutex<canario_library::Library>,
+    library: Mutex<natrix_library::Library>,
     /// Telecomanda motorului audio (actorul rulează pe firul lui).
     audio: AudioHandle,
     /// Canalul prin care trimitem evenimentele player-ului către UI.
@@ -37,7 +37,7 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,canario=debug".into()),
+                .unwrap_or_else(|_| "info,natrix=debug".into()),
         )
         .init();
 
@@ -48,11 +48,11 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join("library.db");
             tracing::info!("biblioteca: {}", db_path.display());
-            let library = canario_library::Library::open(&db_path)?;
+            let library = natrix_library::Library::open(&db_path)?;
 
             // Pornim actorul audio. Dispozitivul de ieșire se deschide ÎN
             // firul audio (vezi comentariile din crates/audio/src/lib.rs).
-            let (audio, events, _thread) = canario_audio::spawn(RodioOutput::open_default);
+            let (audio, events, _thread) = natrix_audio::spawn(RodioOutput::open_default);
 
             let player_channel = Arc::new(Mutex::new(None));
             forward_player_events(events, Arc::clone(&player_channel));
@@ -98,7 +98,7 @@ fn forward_player_events(
     channel: Arc<Mutex<Option<Channel<AudioEvent>>>>,
 ) {
     std::thread::Builder::new()
-        .name("canario-audio-events".into())
+        .name("natrix-audio-events".into())
         .spawn(move || {
             for event in events {
                 if let AudioEvent::Error { message } = &event {

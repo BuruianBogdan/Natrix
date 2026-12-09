@@ -1,6 +1,6 @@
 [package]
-name = "canario"
-description = "Canario – carcasa Tauri (UI + comenzi), cât mai subțire"
+name = "natrix"
+description = "Natrix – carcasa Tauri (UI + comenzi), cât mai subțire"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 [lib]
 # Sufixul `_lib` evită conflictul de nume cu binarul pe Windows
 # (vezi https://github.com/rust-lang/cargo/issues/8519).
-name = "canario_lib"
+name = "natrix_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -20,9 +20,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
-canario-core = { workspace = true }
-canario-audio = { workspace = true }
+natrix-core = { workspace = true }
+natrix-audio = { workspace = true }
 tauri-plugin-dialog = "2"
-canario-library = { workspace = true }
+natrix-library = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

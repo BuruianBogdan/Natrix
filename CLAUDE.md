@@ -1,4 +1,4 @@
-# Canario: context pentru Claude
+# Natrix: context pentru Claude
 
 Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotify Jam), plus voice chat ușor pentru gameri. Planul complet, cu deciziile și motivele lor, este în `docs/PLAN.md`; citește-l înainte de o fază nouă.
 
@@ -14,11 +14,11 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
 - Prin server nu se transmite niciodată audio (decizie juridică, vezi PLAN.md).
 
 ## Structură
-- `src-tauri/`: carcasa Tauri (crate `canario`, lib `canario_lib`). DOAR comenzi, pluginuri și `AppState`.
-- `crates/core` (`canario-core`): `TrackId` (BLAKE3), `Track`, `CoreError` (thiserror).
-- `crates/protocol` (`canario-protocol`): `ClientMessage` / `ServerMessage`, serde `tag = "type"`.
-- `crates/audio` (`canario-audio`): motorul audio, deocamdată `PlayerState`.
-- `crates/server` (`canario-server`): binar tokio, devine server axum în Faza 2.
+- `src-tauri/`: carcasa Tauri (crate `natrix`, lib `natrix_lib`). DOAR comenzi, pluginuri și `AppState`.
+- `crates/core` (`natrix-core`): `TrackId` (BLAKE3), `Track`, `CoreError` (thiserror).
+- `crates/protocol` (`natrix-protocol`): `ClientMessage` / `ServerMessage`, serde `tag = "type"`.
+- `crates/audio` (`natrix-audio`): motorul audio, deocamdată `PlayerState`.
+- `crates/server` (`natrix-server`): binar tokio, devine server axum în Faza 2.
 - `src/`: UI SvelteKit (adapter-static, SPA) în Svelte 5 cu runes și TypeScript.
 
 ## Convenții
@@ -37,5 +37,5 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 npm run check            # svelte-check
-cargo run -p canario-server
+cargo run -p natrix-server
 ```

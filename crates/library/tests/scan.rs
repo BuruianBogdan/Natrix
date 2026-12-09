@@ -1,6 +1,6 @@
 //! Teste de integrare pentru scanare, pe fișiere WAV generate în test.
 
-use canario_library::{Library, ScanReport, hash_audio};
+use natrix_library::{Library, ScanReport, hash_audio};
 use std::fs;
 use std::path::Path;
 

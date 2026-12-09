@@ -1,4 +1,4 @@
-//! Protocolul de rețea Canario (client <-> server).
+//! Protocolul de rețea Natrix (client <-> server).
 //!
 //! Același crate e folosit de client și de server, deci nu pot ajunge să
 //! „vorbească" versiuni diferite ale mesajelor.
@@ -9,7 +9,7 @@
 //! Timpii sunt în milisecunde pe CEASUL SERVERULUI; fiecare client își
 //! estimează offset-ul față de el prin Ping/Pong (vezi docs/PLAN.md, SyncPlay).
 
-use canario_core::TrackId;
+use natrix_core::TrackId;
 use serde::{Deserialize, Serialize};
 
 /// Mesaje trimise de client către server (intenții).

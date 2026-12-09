@@ -1,7 +1,7 @@
 //! Actorul audio: firul care primește comenzi și trimite evenimente.
 
 use crate::{Output, PlayerState};
-use canario_core::TrackId;
+use natrix_core::TrackId;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -88,7 +88,7 @@ where
     let (evt_tx, evt_rx) = mpsc::channel();
 
     let thread = thread::Builder::new()
-        .name("canario-audio".into())
+        .name("natrix-audio".into())
         .spawn(move || match make_output() {
             Ok(output) => Actor::new(output, evt_tx).run(cmd_rx),
             Err(message) => {

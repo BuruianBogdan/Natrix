@@ -1,4 +1,4 @@
-//! Biblioteca locală de muzică a aplicației Canario.
+//! Biblioteca locală de muzică a aplicației Natrix.
 //!
 //! Ce face:
 //! - scanează recursiv folderele adăugate de utilizator (mp3, flac, ogg, wav, m4a);
@@ -15,7 +15,7 @@ mod scan;
 pub use db::Library;
 pub use scan::{ScanReport, hash_audio, is_audio_file};
 
-use canario_core::Track;
+use natrix_core::Track;
 use serde::Serialize;
 use std::path::PathBuf;
 

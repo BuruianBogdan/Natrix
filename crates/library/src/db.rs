@@ -7,7 +7,7 @@
 
 use crate::scan::{find_audio_files, hash_audio, read_tags};
 use crate::{LibraryError, LibraryTrack, Result, ScanReport};
-use canario_core::{Track, TrackId};
+use natrix_core::{Track, TrackId};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-//! Tipurile de domeniu ale aplicației Canario.
+//! Tipurile de domeniu ale aplicației Natrix.
 //!
 //! Crate-ul NU are voie să depindă de Tauri: îl folosesc și clientul,
 //! și serverul.
@@ -29,7 +29,7 @@ impl TrackId {
     }
 
     /// Construiește ID-ul dintr-un hash deja calculat (de ex. hash pe audio
-    /// decodat, calculat în `canario-library`).
+    /// decodat, calculat în `natrix-library`).
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }

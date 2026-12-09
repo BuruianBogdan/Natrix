@@ -1,6 +1,6 @@
 [package]
-name = "canario-server"
-description = "Serverul de sincronizare Canario (axum/tokio). Implementat în Faza 2."
+name = "natrix-server"
+description = "Serverul de sincronizare Natrix (axum/tokio). Implementat în Faza 2."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

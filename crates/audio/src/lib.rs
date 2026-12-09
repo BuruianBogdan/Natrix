@@ -1,4 +1,4 @@
-//! Motorul audio Canario.
+//! Motorul audio Natrix.
 //!
 //! # De ce rulează pe un fir separat (modelul „actor")
 //!
@@ -34,7 +34,7 @@ mod rodio_output;
 pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, spawn};
 pub use rodio_output::RodioOutput;
 
-use canario_core::TrackId;
+use natrix_core::TrackId;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
