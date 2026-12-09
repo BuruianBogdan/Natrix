@@ -25,7 +25,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - Fiecare ascultă **propria copie** a piesei. Aplicația o caută în biblioteca ta după hash, apoi după titlu + artist + durată. Dacă nu o ai, vezi „Lipsește la tine” și ai liniște până la următoarea. Nu se transferă niciun fișier.
 - Host-ul poate activa „Doar eu controlez redarea”. Ceilalți pot doar să adauge în coadă.
 - **Corecția de drift:** la fiecare ~500 ms, playerul își compară poziția cu cea a camerei. Sub 30 ms nu face nimic. Între 30 și 500 ms ajustează ușor viteza (implicit maxim ±2%). Peste 500 ms face seek.
-- **Setări audio:** offset de latență per dispozitiv (de exemplu, căști Bluetooth), cu un asistent de calibrare pe bază de metronom.
+- **Setări audio:** alegerea plăcii de sunet, plus un offset de latență per dispozitiv (pentru căștile Bluetooth care își raportează greșit întârzierea), cu un asistent de calibrare pe bază de metronom. Latența raportată de sistem se compensează automat.
+- **Motor audio propriu:** poziția vine din contorul de eșantioane redate de placa de sunet. Piesele din coada locală se leagă fără pauză (gapless). Pauza, play-ul și seek-ul se fac cu rampă de volum, fără pocnituri.
 - **Ecran de Debug** (Ctrl/Cmd+Shift+D): offset-ul ceasului, RTT, poziția așteptată și cea reală, drift-ul, corecția activă și versiunea stării.
 
 ## Stack
@@ -36,7 +37,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 | Nucleu (audio, bibliotecă, sincronizare, voce, rețea) | Rust |
 | Interfață | Svelte 5 + TypeScript |
 | Bibliotecă locală | SQLite (`rusqlite`), tag-uri cu `lofty`, hash BLAKE3 |
-| Redare | `rodio` (în Faza 4 vine un motor propriu, `symphonia` + `cpal`) |
+| Decodare | `symphonia` (mp3, flac, ogg/vorbis, wav, m4a/aac/alac) |
+| Redare | motor propriu: `rubato` (resampling + viteză variabilă), `rtrb` (ring buffer lock-free), `cpal` (ieșire) |
 
 ## Structură
 
@@ -50,7 +52,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 ├── crates/
 │   ├── core/             # tipuri comune: TrackId, Track, erori
 │   ├── library/          # biblioteca locală: scanare, tag-uri, hash, SQLite
-│   ├── audio/            # motorul audio: actor pe fir propriu, coadă de redare
+│   ├── decode/           # decodarea fișierelor audio (symphonia)
+│   ├── audio/            # motorul audio: actor + motor propriu (rubato, rtrb, cpal)
 │   ├── protocol/         # mesajele client ↔ server
 │   ├── sync/             # sincronizare: offset de ceas (NTP), ancora de redare
 │   ├── jam/              # redarea comună pe un calculator: cameră -> motor audio
@@ -147,7 +150,7 @@ npm run tauri build                                      # build de release
   - [x] 3B: coada comună, cereri de redare cu versiuni, starea Waiting, piese lipsă
   - [x] 3C: corecția de drift, offset de latență cu calibrare, ecran de Debug, robustețe la reconectare
   - [ ] de confirmat: măsurătoare acustică pe 2 calculatoare diferite (în simulare: max 47,9 ms)
-- [ ] **Faza 4 – Motor audio propriu:** symphonia + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
+- [x] **Faza 4 – Motor audio propriu:** symphonia + rubato + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
 - [ ] **Faza 5 – Voce v1:** Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer, ducking
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
 - [ ] **Faza 7 – Distribuție:** semnare, updater, raportare erori opt-in, GDPR
