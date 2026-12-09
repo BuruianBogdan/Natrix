@@ -246,3 +246,68 @@ async fn ceasul_clientului_se_sincronizeaza_cu_serverul() {
         .as_millis() as i64;
     assert!((in_ms - 500).abs() <= 3, "peste {in_ms} ms");
 }
+
+#[tokio::test]
+async fn cererile_de_redare_prin_client_poarta_versiunea_singure() {
+    use natrix_net::RoomRequest;
+    use natrix_protocol::{TrackId, TrackInfo};
+
+    let (url, _server) = start_server().await;
+    let (ana, mut ana_rx) = client(&url, "Ana");
+    let (bob, mut bob_rx) = client(&url, "Bob");
+    ana.create_room();
+    let code = wait_server(&mut ana_rx, |m| match m {
+        ServerMessage::RoomJoined { code, .. } => Some(code.clone()),
+        _ => None,
+    })
+    .await;
+    bob.join_room(&code);
+    wait_server(&mut bob_rx, |m| {
+        matches!(m, ServerMessage::RoomJoined { .. }).then_some(())
+    })
+    .await;
+
+    // Aplicația nu știe nimic de versiuni: doar „adaugă și pornește".
+    ana.room_request(RoomRequest::AddToQueue {
+        track: TrackInfo {
+            track_id: TrackId::from_content(b"x"),
+            title: "X".into(),
+            artist: None,
+            duration_ms: 60_000,
+        },
+        play_now: true,
+    });
+    let item = wait_server(&mut bob_rx, |m| match m {
+        ServerMessage::PlaybackUpdate {
+            playback: Some(p), ..
+        } if p.waiting => Some(p.queue_item_id.clone()),
+        _ => None,
+    })
+    .await;
+    for c in [&ana, &bob] {
+        c.room_request(RoomRequest::Ready {
+            queue_item_id: item.clone(),
+            found: true,
+        });
+    }
+    let started = |m: &ServerMessage| match m {
+        ServerMessage::PlaybackUpdate {
+            playback: Some(p), ..
+        } if !p.waiting => Some(p.clone()),
+        _ => None,
+    };
+    let a = wait_server(&mut ana_rx, started).await;
+    let b = wait_server(&mut bob_rx, started).await;
+    assert_eq!(a, b);
+
+    // A doua cerere folosește automat noua versiune (altfel ar fi respinsă).
+    bob.room_request(RoomRequest::Pause);
+    let paused = wait_server(&mut ana_rx, |m| match m {
+        ServerMessage::PlaybackUpdate {
+            playback: Some(p), ..
+        } if p.paused && !p.waiting => Some(p.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(paused.version, a.version + 1);
+}

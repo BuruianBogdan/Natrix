@@ -135,3 +135,47 @@ fn progresul_ajunge_la_total() {
         .unwrap();
     assert_eq!(last, (3, 3));
 }
+
+#[test]
+fn potrivire_dupa_hash_apoi_dupa_titlu_artist_durata() {
+    let dir = music_folder();
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.scan_folder(dir.path(), |_, _| {}).unwrap();
+    let mi = lib.search("mi").unwrap().remove(0);
+    let unknown = other_id(b"alt hash");
+
+    // 1. Același hash: găsită, oricum s-ar numi la prieten.
+    let found = lib
+        .find_match(&mi.track.id, "Alt titlu", Some("Alt artist"), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.path, mi.path);
+
+    // 2. Hash diferit (altă codare), dar titlu + artist + durată la ±2 s.
+    //    Fișierele de test n-au artist, deci artistul gol se potrivește cu None.
+    let found = lib.find_match(&unknown, " MI ", None, 500 + 1_900).unwrap();
+    assert_eq!(found.map(|t| t.path), Some(mi.path.clone()));
+
+    // Durata prea diferită: nu e aceeași piesă.
+    assert!(
+        lib.find_match(&unknown, "mi", None, 500 + 2_500)
+            .unwrap()
+            .is_none()
+    );
+    // Alt artist: nu se potrivește.
+    assert!(
+        lib.find_match(&unknown, "mi", Some("Altcineva"), 500)
+            .unwrap()
+            .is_none()
+    );
+    // Nimic asemănător: lipsește la mine.
+    assert!(
+        lib.find_match(&unknown, "nu exista", None, 500)
+            .unwrap()
+            .is_none()
+    );
+}
+
+fn other_id(bytes: &[u8]) -> natrix_core::TrackId {
+    natrix_core::TrackId::from_content(bytes)
+}

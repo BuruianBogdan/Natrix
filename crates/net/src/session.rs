@@ -1,6 +1,8 @@
 //! Bucla din fundal a clientului: conectare, sesiune, reconectare.
 
-use crate::{ConnectionState, ConnectionStatus, NetCommand, NetConfig, NetEvent, Shared};
+use crate::{
+    ConnectionState, ConnectionStatus, NetCommand, NetConfig, NetEvent, RoomRequest, Shared,
+};
 use futures_util::{SinkExt, StreamExt};
 use natrix_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
 use natrix_sync::Sample;
@@ -37,6 +39,9 @@ struct Client {
     shared: Arc<Shared>,
     /// Camera în care VREM să fim; după reconectare reintrăm în ea.
     desired_room: Option<String>,
+    /// Ultima versiune a stării camerei primită de la server. O punem în
+    /// fiecare cerere; serverul respinge cererile pe versiuni vechi.
+    room_version: u64,
 }
 
 pub(crate) async fn run(
@@ -50,6 +55,7 @@ pub(crate) async fn run(
         events,
         shared,
         desired_room: None,
+        room_version: 0,
     };
     let mut backoff = BACKOFF_START;
     let mut first = true;
@@ -115,7 +121,7 @@ pub(crate) async fn run(
                         client.update(|s| s.room = None);
                     }
                     Some(NetCommand::SetName(name)) => client.config.name = name,
-                    Some(NetCommand::CreateRoom) => client.local_error("nu ești conectat la server; încearcă din nou în câteva secunde"),
+                    Some(NetCommand::CreateRoom) | Some(NetCommand::Room(_)) => client.local_error("nu ești conectat la server; încearcă din nou în câteva secunde"),
                 },
             }
         }
@@ -193,6 +199,7 @@ impl Client {
                             self.desired_room = None;
                             ClientMessage::LeaveRoom
                         }
+                        Some(NetCommand::Room(r)) => self.room_message(r),
                     };
                     if let Err(e) = send(&mut ws, &msg).await {
                         return SessionEnd::Lost(e);
@@ -248,7 +255,13 @@ impl Client {
                 }
                 return None; // `Identity` a ținut deja locul lui Welcome
             }
-            ServerMessage::RoomJoined { code, .. } => {
+            ServerMessage::PlaybackUpdate { version, .. }
+            | ServerMessage::QueueUpdate { version, .. }
+            | ServerMessage::HostOnlyChanged { version, .. } => {
+                self.room_version = *version;
+            }
+            ServerMessage::RoomJoined { code, version, .. } => {
+                self.room_version = *version;
                 self.desired_room = Some(code.clone());
                 let code = code.clone();
                 self.update(|s| s.room = Some(code));
@@ -309,6 +322,51 @@ impl Client {
         }
         let _ = self.events.send(NetEvent::Server { message: msg });
         None
+    }
+
+    /// Transformă o cerere în mesaj, cu versiunea curentă a camerei.
+    fn room_message(&self, r: RoomRequest) -> ClientMessage {
+        let version = self.room_version;
+        match r {
+            RoomRequest::Play(queue_item_id) => ClientMessage::RequestPlay {
+                version,
+                queue_item_id,
+            },
+            RoomRequest::Pause => ClientMessage::RequestPause { version },
+            RoomRequest::Resume => ClientMessage::RequestResume { version },
+            RoomRequest::Seek(position_ms) => ClientMessage::RequestSeek {
+                version,
+                position_ms,
+            },
+            RoomRequest::Skip => ClientMessage::RequestSkip { version },
+            RoomRequest::AddToQueue { track, play_now } => ClientMessage::AddToQueue {
+                version,
+                track,
+                play_now,
+            },
+            RoomRequest::Remove(queue_item_id) => ClientMessage::RemoveFromQueue {
+                version,
+                queue_item_id,
+            },
+            RoomRequest::Move {
+                queue_item_id,
+                to_index,
+            } => ClientMessage::MoveInQueue {
+                version,
+                queue_item_id,
+                to_index,
+            },
+            RoomRequest::SetHostOnly(host_only) => {
+                ClientMessage::SetHostOnly { version, host_only }
+            }
+            RoomRequest::Ready {
+                queue_item_id,
+                found,
+            } => ClientMessage::Ready {
+                queue_item_id,
+                found,
+            },
+        }
     }
 
     fn set_state(&self, state: ConnectionState) {

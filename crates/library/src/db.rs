@@ -282,6 +282,43 @@ impl Library {
             .next())
     }
 
+    /// Caută la mine o piesă pe care o redă camera. Fișierele NU circulă
+    /// între prieteni, așa că fiecare o caută în biblioteca proprie:
+    ///
+    /// 1. după hash (`TrackId`): aceeași piesă, aceleași eșantioane audio;
+    /// 2. altfel după titlu + artist (fără majuscule și spații la capete) și
+    ///    durată la ±2 s: aceeași piesă, dar altă codare (mp3 vs flac) sau
+    ///    alt fișier sursă.
+    pub fn find_match(
+        &self,
+        id: &TrackId,
+        title: &str,
+        artist: Option<&str>,
+        duration_ms: u64,
+    ) -> Result<Option<LibraryTrack>> {
+        if let Some(t) = self.track(id)? {
+            return Ok(Some(t));
+        }
+        const TOLERANCE_MS: i64 = 2_000;
+        let found = self.query_tracks(
+            &format!(
+                "SELECT {TRACK_COLUMNS} FROM tracks
+                 WHERE lower(trim(title)) = lower(trim(?1))
+                   AND lower(trim(coalesce(artist, ''))) = lower(trim(?2))
+                   AND abs(duration_ms - ?3) <= ?4
+                 ORDER BY abs(duration_ms - ?3)
+                 LIMIT 1"
+            ),
+            params![
+                title,
+                artist.unwrap_or(""),
+                duration_ms as i64,
+                TOLERANCE_MS
+            ],
+        )?;
+        Ok(found.into_iter().next())
+    }
+
     /// Imaginea copertei pentru o piesă.
     pub fn cover(&self, id: &TrackId) -> Result<Option<Vec<u8>>> {
         Ok(self
