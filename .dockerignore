@@ -1,0 +1,9 @@
+# Ce NU trimitem în contextul Docker (build mai rapid, imagine curată).
+target/
+node_modules/
+build/
+.svelte-kit/
+.git/
+*.db
+*.db-wal
+*.db-shm
