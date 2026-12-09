@@ -17,6 +17,7 @@ license = "MIT"
 natrix-core = { path = "crates/core" }
 # natrix-protocol = { path = "crates/protocol" }  # se activează în Faza 2 (client + server)
 natrix-audio = { path = "crates/audio" }
+natrix-library = { path = "crates/library" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +27,13 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 blake3 = "1"
+
+# Audio + bibliotecă (Faza 1)
+rodio = { version = "0.23", default-features = false }
+lofty = "0.26"
+rusqlite = { version = "0.43", features = ["bundled"] }
+walkdir = "2"
+tempfile = "3"
 
 # Profil de release optimizat pentru binar mic (recomandat de Tauri).
 [profile.release]
