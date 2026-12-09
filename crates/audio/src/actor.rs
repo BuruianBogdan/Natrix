@@ -5,20 +5,6 @@ use natrix_core::TrackId;
 use natrix_sync::{Correction, DriftConfig, DriftController};
 use serde::Serialize;
 
-/// `Duration` + un număr de ms cu semn, fără să coboare sub zero.
-trait AddSignedMs {
-    fn saturating_add_signed_ms(self, ms: i64) -> Duration;
-}
-
-impl AddSignedMs for Duration {
-    fn saturating_add_signed_ms(self, ms: i64) -> Duration {
-        if ms >= 0 {
-            self + Duration::from_millis(ms as u64)
-        } else {
-            self.saturating_sub(Duration::from_millis(ms.unsigned_abs()))
-        }
-    }
-}
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -86,6 +72,8 @@ pub enum Command {
     /// căști Bluetooth. Redarea sincronizată pornește cu atât mai devreme,
     /// ca sunetul să AJUNGĂ la urechi în același moment ca la ceilalți.
     SetLatency(i64),
+    /// Alege placa de sunet după nume (`None` = cea implicită a sistemului).
+    SetOutputDevice(Option<String>),
     /// Pragurile corecției de drift.
     SetDriftConfig(DriftConfig),
     /// Metronom pentru calibrare: `count` clicuri la `interval`, începând la `start`.
@@ -141,7 +129,10 @@ pub struct SyncReport {
     pub rate: f64,
     /// `true` dacă tocmai s-a făcut seek pentru corecție.
     pub seeked: bool,
+    /// Offset-ul manual din setări (ex. căști Bluetooth care nu-și raportează latența).
     pub latency_ms: i64,
+    /// Latența ieșirii raportată de sistem, compensată automat (ms).
+    pub output_latency_ms: f64,
 }
 
 /// „Telecomanda" actorului. Se poate clona și trimite oriunde: e doar
@@ -231,7 +222,7 @@ impl<O: Output> Actor<O> {
             // momentul unei comenzi programate, dacă vine mai devreme.
             let mut timeout = POSITION_INTERVAL / 5;
             if let Some(p) = &self.pending {
-                timeout = timeout.min(p.at.saturating_duration_since(Instant::now()));
+                timeout = timeout.min(self.trigger(p).saturating_duration_since(Instant::now()));
             }
             match commands.recv_timeout(timeout) {
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
@@ -247,10 +238,13 @@ impl<O: Output> Actor<O> {
         match cmd {
             Command::Play(item) => {
                 self.leave_sync();
+                self.output.set_gapless(true);
                 self.play_queue(vec![item], 0)
             }
             Command::PlayQueue { items, start } => {
                 self.leave_sync();
+                // Coada locală: piesele se leagă fără pauză.
+                self.output.set_gapless(true);
                 self.play_queue(items, start)
             }
             Command::Pause => {
@@ -299,14 +293,24 @@ impl<O: Output> Actor<O> {
                     }
                 }
             }
-            Command::Schedule(s) => self.schedule(s),
+            Command::Schedule(s) => {
+                // În cameră, piesa următoare o pornește serverul, nu noi.
+                self.output.set_gapless(false);
+                self.schedule(s)
+            }
             Command::Prepare(item) => {
+                self.output.set_gapless(false);
                 self.pending = None;
                 if self.load_item(item.clone(), true) {
                     self.emit(AudioEvent::Prepared { track_id: item.id });
                 }
             }
             Command::Preload(path) => self.output.preload(&path),
+            Command::SetOutputDevice(name) => {
+                if let Err(message) = self.output.set_device(name) {
+                    self.emit(AudioEvent::Error { message });
+                }
+            }
             Command::SetLatency(ms) => {
                 self.latency_ms = ms;
                 // Reaplicăm linia de timp, ca diferența să se vadă imediat.
@@ -328,6 +332,25 @@ impl<O: Output> Actor<O> {
         }
     }
 
+    /// Momentul local la care trebuie EXECUTATĂ o comandă ca să se AUDĂ la
+    /// `s.at`: mai devreme cu latența ieșirii raportată de sistem (buffer +
+    /// placă) plus offset-ul manual din setări (ce nu raportează sistemul,
+    /// ex. unele căști Bluetooth). Fără seek: pur și simplu pornim mai devreme.
+    /// Pauza se execută la momentul ei exact (oprirea sunetului se aude
+    /// oricum cu latența, la fel la toți).
+    fn trigger(&self, s: &Scheduled) -> Instant {
+        if s.paused {
+            return s.at;
+        }
+        let lead_ms = self.output.output_latency().as_millis() as i64 + self.latency_ms;
+        if lead_ms >= 0 {
+            s.at.checked_sub(Duration::from_millis(lead_ms as u64))
+                .unwrap_or(s.at)
+        } else {
+            s.at + Duration::from_millis(lead_ms.unsigned_abs())
+        }
+    }
+
     /// Primește o comandă programată: încarcă piesa dacă e alta, apoi o
     /// aplică acum (dacă momentul a trecut) sau o ține până atunci.
     fn schedule(&mut self, s: Scheduled) {
@@ -336,7 +359,7 @@ impl<O: Output> Actor<O> {
             self.pending = None;
             return;
         }
-        if s.at <= Instant::now() {
+        if self.trigger(&s) <= Instant::now() {
             if same_item && self.retime(&s) {
                 return;
             }
@@ -376,13 +399,14 @@ impl<O: Output> Actor<O> {
         self.pending = None;
         // Dacă am întârziat (sau am intrat târziu), piesa ar trebui să fie
         // deja mai departe cu atât.
-        let late = Instant::now().saturating_duration_since(s.at);
+        // Comanda se execută cu latența ieșirii MAI DEVREME (vezi `trigger`),
+        // deci la momentul declanșării suntem fix la `position_ms`. Dacă am
+        // întârziat (sau am intrat târziu), sărim înainte cât am întârziat.
+        let late = Instant::now().saturating_duration_since(self.trigger(&s));
         let target = if s.paused {
             Duration::from_millis(s.position_ms)
         } else {
-            // Cu latența ieșirii: suntem cu atât mai departe, ca sunetul să
-            // se audă la momentul potrivit.
-            (Duration::from_millis(s.position_ms) + late).saturating_add_signed_ms(self.latency_ms)
+            Duration::from_millis(s.position_ms) + late
         };
         // Linie de timp nouă: viteza revine la normal, corecția o ia de la capăt.
         // (Așa nu „moștenim" o corecție veche după pauză/reluare, cum se
@@ -469,14 +493,16 @@ impl<O: Output> Actor<O> {
             rate: self.rate,
             seeked,
             latency_ms: self.latency_ms,
+            output_latency_ms: self.output.output_latency().as_secs_f64() * 1000.0,
         }));
     }
 
     fn tick(&mut self) {
+        self.output.tick();
         if self
             .pending
             .as_ref()
-            .is_some_and(|p| p.at <= Instant::now())
+            .is_some_and(|p| self.trigger(p) <= Instant::now())
         {
             let s = self.pending.take().unwrap();
             self.apply(s);

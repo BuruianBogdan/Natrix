@@ -63,7 +63,9 @@
     <dd class:bad={!!sync && Math.abs(sync.drift_ms) > 30}>{f(sync?.drift_ms)} ms</dd>
     <dt>Corecție activă</dt>
     <dd>{correction}</dd>
-    <dt>Offset latență</dt>
+    <dt>Latență sistem (auto)</dt>
+    <dd>{f(sync?.output_latency_ms)} ms</dd>
+    <dt>Offset manual</dt>
     <dd>{sync?.latency_ms ?? "—"} ms</dd>
   </dl>
 

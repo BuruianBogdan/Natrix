@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 natrix-core = { workspace = true }
+natrix-decode = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }
@@ -15,9 +16,6 @@ tracing = { workspace = true }
 lofty = { workspace = true }
 rusqlite = { workspace = true }
 walkdir = { workspace = true }
-# Doar decodorul din rodio (fără cpal / placă de sunet): îl folosim ca să
-# hash-uim audio DECODAT, nu octeții fișierului.
-rodio = { workspace = true, default-features = false, features = ["flac", "mp3", "mp4", "vorbis", "wav"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -36,7 +36,8 @@ export interface SyncReport {
   drift_ms: number; // pozitiv = în urmă
   rate: number; // 1 = viteză normală
   seeked: boolean;
-  latency_ms: number;
+  latency_ms: number; // offset manual din setări
+  output_latency_ms: number; // latența raportată de sistem, compensată automat
 }
 
 export interface ScanReport {
@@ -67,6 +68,9 @@ export const api = {
     invoke<{ beats: number; interval_ms: number; starts_in_ms: number; warmup_beats: number }>("start_calibration"),
   calibrationTap: () => invoke<number>("calibration_tap"),
   finishCalibration: () => invoke<{ latency_ms: number; spread_ms: number; taps_used: number }>("finish_calibration"),
+  listOutputDevices: () => invoke<string[]>("list_output_devices"),
+  getOutputDevice: () => invoke<string | null>("get_output_device"),
+  setOutputDevice: (name: string | null) => invoke<void>("set_output_device", { name }),
 
   /** Abonare la evenimentele player-ului printr-un Channel Tauri. */
   subscribePlayer(onEvent: (e: AudioEvent) => void) {

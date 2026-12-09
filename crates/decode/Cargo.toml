@@ -1,0 +1,14 @@
+[package]
+name = "natrix-decode"
+description = "Decodarea fișierelor audio cu symphonia (mp3, flac, ogg/vorbis, wav, m4a/aac). Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+symphonia = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

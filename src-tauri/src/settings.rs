@@ -19,6 +19,8 @@ pub struct Settings {
     /// Întârzierea ieșirii audio a acestui dispozitiv (ms), ex. ~200 pentru
     /// căști Bluetooth. Redarea sincronizată compensează cu atât.
     pub output_latency_ms: i64,
+    /// Placa de sunet aleasă (după nume); `None` = cea implicită a sistemului.
+    pub output_device: Option<String>,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             device_token: None,
             server_url: DEFAULT_SERVER_URL.into(),
             output_latency_ms: 0,
+            output_device: None,
         }
     }
 }
