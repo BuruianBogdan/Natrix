@@ -1,0 +1,11 @@
+[package]
+name = "natrix-audio"
+description = "Motorul audio (decodare, ieșire, mixer). Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+natrix-core = { workspace = true }
