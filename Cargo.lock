@@ -2653,6 +2653,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "natrix-decode"
+version = "0.1.0"
+dependencies = [
+ "symphonia",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "natrix-jam"
 version = "0.1.0"
 dependencies = [
