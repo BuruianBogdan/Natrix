@@ -8,6 +8,8 @@
 
   let latency = $state(0);
   let saved = $state(0);
+  let devices = $state<string[]>([]);
+  let device = $state<string>("");
 
   type Step = "idle" | "running" | "done" | "error";
   let step = $state<Step>("idle");
@@ -20,8 +22,14 @@
 
   onMount(() => {
     api.getOutputLatency().then((v) => (latency = saved = v));
+    api.listOutputDevices().then((d) => (devices = d));
+    api.getOutputDevice().then((d) => (device = d ?? ""));
     return () => timers.forEach(clearTimeout);
   });
+
+  async function chooseDevice() {
+    await api.setOutputDevice(device || null);
+  }
 
   async function save(value = latency) {
     latency = saved = await api.setOutputLatency(value);
@@ -77,10 +85,21 @@
     </header>
 
     <section>
-      <h3>Întârzierea ieșirii audio</h3>
+      <h3>Ieșire audio</h3>
+      <select bind:value={device} onchange={chooseDevice}>
+        <option value="">Implicită a sistemului</option>
+        {#each devices as d (d)}
+          <option value={d}>{d}</option>
+        {/each}
+      </select>
+    </section>
+
+    <section>
+      <h3>Întârziere suplimentară</h3>
       <p class="muted">
-        Căștile Bluetooth întârzie sunetul cu 100–300 ms. Setează aici cât, ca muzica să ajungă la urechile tale
-        în același moment ca la prieteni. Pe căști cu fir sau boxe lasă 0.
+        Latența plăcii de sunet raportată de sistem se compensează automat. Unele căști Bluetooth raportează
+        mai puțin decât întârzie de fapt: dacă la tine muzica se aude după prieteni, adaugă aici diferența
+        (sau folosește asistentul). Pe căști cu fir și boxe lasă 0.
       </p>
       <div class="latency">
         <input type="range" min="-100" max="400" step="5" bind:value={latency} onchange={() => save()} />
@@ -123,7 +142,8 @@
           <button class="ghost" onclick={startCalibration}>Repetă</button>
         </div>
         <p class="muted small">
-          Rezultatul e o estimare: oamenii apasă de obicei puțin înaintea ritmului, așa că pe căști cu fir iese ~0.
+          Clicurile sunt deja compensate cu latența raportată de sistem, deci rezultatul arată doar întârzierea în
+          plus. E o estimare: oamenii apasă de obicei puțin înaintea ritmului, așa că pe căști cu fir iese ~0.
         </p>
       {/if}
     </section>
@@ -167,6 +187,15 @@
   }
   .error {
     color: #e88;
+  }
+  select {
+    width: 100%;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 0.4rem 0.5rem;
+    font: inherit;
   }
   .latency {
     display: flex;

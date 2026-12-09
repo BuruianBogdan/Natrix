@@ -112,6 +112,64 @@ pub trait Output {
     fn is_finished(&self) -> bool;
 }
 
+/// Un `Output` ales la rulare (ex. după o setare) se folosește la fel ca unul concret.
+impl Output for Box<dyn Output> {
+    fn load(&mut self, path: &Path, paused: bool) -> Result<Option<Duration>, String> {
+        (**self).load(path, paused)
+    }
+    fn preload(&mut self, path: &Path) {
+        (**self).preload(path)
+    }
+    fn pause(&mut self) {
+        (**self).pause()
+    }
+    fn resume(&mut self) {
+        (**self).resume()
+    }
+    fn stop(&mut self) {
+        (**self).stop()
+    }
+    fn seek(&mut self, position: Duration) -> Result<(), String> {
+        (**self).seek(position)
+    }
+    fn set_volume(&mut self, volume: f32) {
+        (**self).set_volume(volume)
+    }
+    fn position(&self) -> Duration {
+        (**self).position()
+    }
+    fn is_finished(&self) -> bool {
+        (**self).is_finished()
+    }
+    fn set_speed(&mut self, rate: f64) {
+        (**self).set_speed(rate)
+    }
+    fn play_click(&mut self, delay: Duration) {
+        (**self).play_click(delay)
+    }
+    fn set_gapless(&mut self, gapless: bool) {
+        (**self).set_gapless(gapless)
+    }
+    fn output_latency(&self) -> Duration {
+        (**self).output_latency()
+    }
+    fn set_device(&mut self, name: Option<String>) -> Result<(), String> {
+        (**self).set_device(name)
+    }
+    fn tick(&mut self) {
+        (**self).tick()
+    }
+}
+
+/// Deschide motorul audio ales: `"native"` (motorul propriu, implicit) sau
+/// `"rodio"` (cel vechi, păstrat temporar pentru comparație).
+pub fn open_engine(engine: &str, device: Option<String>) -> Result<Box<dyn Output>, String> {
+    match engine {
+        "rodio" => Ok(Box::new(RodioOutput::open_default()?)),
+        _ => Ok(Box::new(NativeOutput::open(DeviceChoice::System(device))?)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

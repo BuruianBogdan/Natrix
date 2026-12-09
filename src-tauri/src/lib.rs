@@ -9,7 +9,7 @@ mod commands;
 mod room;
 mod settings;
 
-use natrix_audio::{AudioEvent, AudioHandle, RodioOutput};
+use natrix_audio::{AudioEvent, AudioHandle};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -63,7 +63,13 @@ pub fn run() {
 
             // Pornim actorul audio. Dispozitivul de ieșire se deschide ÎN
             // firul audio (vezi comentariile din crates/audio/src/lib.rs).
-            let (audio, events, _thread) = natrix_audio::spawn(RodioOutput::open_default);
+            // Motorul audio propriu, pe placa de sunet aleasă în setări.
+            // `NATRIX_AUDIO_ENGINE=rodio` pornește motorul vechi (temporar,
+            // doar pentru comparație).
+            let device = settings::Settings::load(&data_dir.join("settings.json")).output_device;
+            let engine = std::env::var("NATRIX_AUDIO_ENGINE").unwrap_or_else(|_| "native".into());
+            let (audio, events, _thread) =
+                natrix_audio::spawn(move || natrix_audio::open_engine(&engine, device));
 
             let net = room::NetState::new(
                 data_dir.join("settings.json"),
@@ -144,6 +150,9 @@ pub fn run() {
             audio_settings::start_calibration,
             audio_settings::calibration_tap,
             audio_settings::finish_calibration,
+            audio_settings::list_output_devices,
+            audio_settings::get_output_device,
+            audio_settings::set_output_device,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației Tauri");

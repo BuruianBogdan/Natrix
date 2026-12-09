@@ -1,9 +1,11 @@
-//! Exemplu: redă fișierele date în linia de comandă, unul după altul,
-//! prin actorul audio real (rodio). Util ca test manual al motorului:
+//! Exemplu: redă fișierele date în linia de comandă, unul după altul (fără
+//! pauză între ele), prin actorul audio real. Util ca test manual al motorului:
 //!
 //!     cargo run -p natrix-audio --example play -- piesa1.mp3 piesa2.flac
+//!
+//! `NATRIX_AUDIO_ENGINE=rodio` folosește motorul vechi (pentru comparație).
 
-use natrix_audio::{AudioEvent, Command, QueueItem, RodioOutput, spawn};
+use natrix_audio::{AudioEvent, Command, QueueItem, spawn};
 use natrix_core::TrackId;
 use std::path::PathBuf;
 
@@ -20,7 +22,8 @@ fn main() {
         return;
     }
 
-    let (audio, events, _thread) = spawn(RodioOutput::open_default);
+    let engine = std::env::var("NATRIX_AUDIO_ENGINE").unwrap_or_else(|_| "native".into());
+    let (audio, events, _thread) = spawn(move || natrix_audio::open_engine(&engine, None));
     audio.send(Command::SetVolume(0.5));
     audio.send(Command::PlayQueue { items, start: 0 });
 

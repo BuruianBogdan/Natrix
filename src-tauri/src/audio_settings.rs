@@ -120,3 +120,29 @@ pub fn finish_calibration(
         taps_used: e.taps_used,
     })
 }
+
+/// Plăcile de sunet disponibile (pentru lista din setări).
+#[tauri::command]
+pub async fn list_output_devices() -> Vec<String> {
+    natrix_audio::output_devices()
+}
+
+/// Placa aleasă (`None` = cea implicită a sistemului).
+#[tauri::command]
+pub fn get_output_device(state: State<'_, AppState>) -> Option<String> {
+    state.net.settings.lock().unwrap().output_device.clone()
+}
+
+/// Schimbă placa de sunet: se salvează și se aplică imediat (redarea continuă
+/// de la aceeași poziție pe noua ieșire).
+#[tauri::command]
+pub fn set_output_device(state: State<'_, AppState>, name: Option<String>) -> CmdResult<()> {
+    {
+        let mut s = state.net.settings.lock().unwrap();
+        s.output_device = name.clone();
+        s.save(&state.net.settings_path)
+            .map_err(|e| format!("nu pot salva setarea: {e}"))?;
+    }
+    state.audio.send(Command::SetOutputDevice(name));
+    Ok(())
+}
