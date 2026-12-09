@@ -13,13 +13,12 @@
 
 use natrix_audio::{AudioHandle, Command, QueueItem as AudioItem, Scheduled};
 use natrix_library::{Library, LibraryTrack};
-use natrix_net::{NetClient, RoomRequest};
+use natrix_net::{ConnectionStatus, NetClient, RoomRequest};
 use natrix_protocol::{QueueItem, RoomPlayback, ServerMessage, TrackId};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 /// Cine primește `LocalStatus` (în aplicație: un eveniment Tauri către UI).
 pub type StatusSink = Box<dyn Fn(LocalStatus) + Send>;
@@ -59,7 +58,15 @@ pub struct RoomPlayer {
     /// `true` cât timp camera controlează motorul audio.
     active: bool,
     last_status: Option<LocalStatus>,
+    /// Ancora primită înainte ca ceasul să fie măsurat (ex. imediat după
+    /// reconectare): o aplicăm la primul offset de ceas.
+    deferred: bool,
+    /// Offset-ul de ceas folosit la ultima programare (ms).
+    applied_offset: Option<f64>,
 }
+
+/// Dacă estimarea ceasului se mută cu mai mult de atât, reprogramăm ancora.
+const REAPPLY_OFFSET_CHANGE_MS: f64 = 5.0;
 
 impl RoomPlayer {
     pub fn new(
@@ -81,6 +88,26 @@ impl RoomPlayer {
             matches: HashMap::new(),
             active: false,
             last_status: None,
+            deferred: false,
+            applied_offset: None,
+        }
+    }
+
+    /// Starea conexiunii s-a schimbat (inclusiv un offset de ceas nou).
+    ///
+    /// - Dacă așteptam ceasul ca să aplicăm o ancoră, acum o aplicăm.
+    /// - Dacă estimarea ceasului s-a mutat vizibil (ex. după reconectare, pe
+    ///   alt drum prin rețea), reprogramăm ancora curentă cu noul offset;
+    ///   motorul audio corectează lin, fără reîncărcare.
+    pub fn on_status(&mut self, status: &ConnectionStatus) {
+        let Some(offset) = status.offset_ms else {
+            return;
+        };
+        let moved = self
+            .applied_offset
+            .is_some_and(|o| (o - offset).abs() > REAPPLY_OFFSET_CHANGE_MS);
+        if self.deferred || (moved && self.playback.as_ref().is_some_and(|p| !p.waiting)) {
+            self.apply(self.playback.clone());
         }
     }
 
@@ -160,6 +187,7 @@ impl RoomPlayer {
     /// Aplică ancora primită de la server pe motorul audio local.
     fn apply(&mut self, playback: Option<RoomPlayback>) {
         self.playback = playback.clone();
+        self.deferred = false;
         let Some(p) = playback else {
             if self.active {
                 self.audio.send(Command::Stop);
@@ -204,14 +232,21 @@ impl RoomPlayer {
             return;
         };
         // Ora de server -> momentul local. Dacă ceasul încă nu e măsurat
-        // (primele secunde după conectare), pornim imediat.
-        let at = self
-            .net
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|n| n.local_instant_for(p.at_server_ms))
-            .unwrap_or_else(Instant::now);
+        // (ex. imediat după reconectare, snapshot-ul camerei a sosit înaintea
+        // primului Pong), NU pornim „acum" la întâmplare: amânăm până la
+        // primul offset (vezi `on_status`). Playerul își continuă între timp
+        // linia de timp veche, care de obicei e încă bună.
+        let (at, offset) = {
+            let net = self.net.lock().unwrap();
+            let Some(n) = net.as_ref() else { return };
+            (n.local_instant_for(p.at_server_ms), n.status().offset_ms)
+        };
+        let Some(at) = at else {
+            self.deferred = true;
+            return;
+        };
+        self.deferred = false;
+        self.applied_offset = offset;
         self.audio.send(Command::Schedule(Scheduled {
             item: AudioItem {
                 id: t.track.id,
