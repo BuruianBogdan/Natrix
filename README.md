@@ -19,6 +19,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - Poți căuta după titlu, artist sau album.
 - Dublu-click pornește o piesă, iar restul listei devine coada.
 - Player: play/pauză (și tasta **Space**), înainte/înapoi, seek, volum, copertă.
+- Camere: creezi o cameră și primești un cod de 6 caractere (ușor de dictat), iar prietenii intră cu el și vă vedeți în listă. Host-ul are coroniță. Dacă pleacă, rolul trece la următorul membru.
+- Conexiunea se reface singură după o cădere de rețea și te readuce în cameră. Ai 60 de secunde până să fii scos. Indicatorul verde/galben/roșu arată și ping-ul.
 
 ## Stack
 
@@ -44,7 +46,8 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 │   ├── library/          # biblioteca locală: scanare, tag-uri, hash, SQLite
 │   ├── audio/            # motorul audio: actor pe fir propriu, coadă de redare
 │   ├── protocol/         # mesajele client ↔ server
-│   └── server/           # serverul de sincronizare (din Faza 2)
+│   ├── net/              # clientul de rețea: WebSocket, reconectare, ping
+│   └── server/           # serverul: camere, coduri de invitație, SQLite
 ├── docs/PLAN.md          # planul complet
 └── .github/workflows/    # CI
 ```
@@ -65,6 +68,53 @@ npm install          # dependențele interfeței
 npm run tauri dev    # pornește aplicația în mod dezvoltare
 ```
 
+## Serverul
+
+Aplicația se conectează implicit la `ws://localhost:8080/ws`. Pornești serverul local așa:
+
+```bash
+cargo run -p natrix-server
+```
+
+Se configurează prin variabile de mediu:
+
+| Variabilă | Implicit | Ce face |
+|---|---|---|
+| `NATRIX_HOST` | `0.0.0.0` | adresa pe care ascultă |
+| `NATRIX_PORT` | `8080` | portul |
+| `NATRIX_DATABASE` | `natrix-server.db` | fișierul SQLite (dispozitive și istoricul camerelor) |
+| `NATRIX_RECONNECT_GRACE_SECS` | `60` | cât așteaptă un membru deconectat |
+| `NATRIX_EMPTY_ROOM_TTL_SECS` | `300` | după cât se șterge o cameră goală |
+| `RUST_LOG` | `info` | nivelul de logare |
+
+`GET /health` întoarce starea serverului și numărul de camere deschise.
+
+Cu Docker:
+
+```bash
+docker build -f crates/server/Dockerfile -t natrix-server .
+docker run -p 8080:8080 -v natrix-data:/data natrix-server
+```
+
+### Două instanțe pe același calculator
+
+Fiecare instanță are nevoie de un folder de date separat (bibliotecă, nume, identitate), dat prin `NATRIX_DATA_DIR`:
+
+```bash
+cargo run -p natrix-server                                     # terminal 1: serverul
+npm run tauri dev                                              # terminal 2: prima fereastră
+NATRIX_DATA_DIR=/tmp/natrix-prieten ./target/debug/natrix      # terminal 3: a doua fereastră
+```
+
+A doua fereastră folosește interfața servită de `npm run tauri dev`, deci pornește după prima. Un „prieten” se poate simula și direct din terminal:
+
+```bash
+cargo run -p natrix-net --example cli -- Bob            # creează o cameră
+cargo run -p natrix-net --example cli -- Bob K7MPQ2     # intră în camera K7MPQ2
+```
+
+Altă adresă de server: `NATRIX_SERVER_URL=ws://192.168.1.10:8080/ws`.
+
 ## Comenzi utile
 
 ```bash
@@ -73,7 +123,6 @@ cargo clippy --workspace --all-targets -- -D warnings    # lint
 cargo fmt --all                                          # formatare
 npm run check                                            # verificare Svelte + TypeScript
 cargo run -p natrix-audio --example play -- a.mp3 b.flac # motorul audio, fără interfață
-cargo run -p natrix-server                               # serverul (schelet)
 npm run tauri build                                      # build de release
 ```
 
@@ -81,8 +130,8 @@ npm run tauri build                                      # build de release
 
 - [x] **Faza 0 – Fundație:** workspace Cargo, Tauri 2 + Svelte, CI
 - [x] **Faza 1 – Player local:** bibliotecă (scanare, tag-uri, hash, SQLite), motor audio, interfață bibliotecă + player
-- [ ] **Faza 2 – Server + camere:** axum, actor per cameră, cod de invitație, WebSocket, coadă comună
-- [ ] **Faza 3 – Sincronizare MVP:** ping NTP, ancoră de timp, intrare târzie în cameră; 2 PC-uri sub 100 ms
+- [x] **Faza 2 – Server + camere:** axum, actor per cameră, cod de invitație, WebSocket, reconectare, host automat
+- [ ] **Faza 3 – Sincronizare MVP:** coadă comună, ping NTP, ancoră de timp, intrare târzie în cameră; 2 PC-uri sub 100 ms
 - [ ] **Faza 4 – Motor audio propriu:** symphonia + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
 - [ ] **Faza 5 – Voce v1:** Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer, ducking
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
