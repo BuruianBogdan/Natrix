@@ -337,11 +337,38 @@ impl<O: Output> Actor<O> {
             return;
         }
         if s.at <= Instant::now() {
+            if same_item && self.retime(&s) {
+                return;
+            }
             self.apply(s);
         } else {
             // Până la momentul programat, piesa stă (în pauză dacă abia s-a încărcat).
             self.pending = Some(s);
         }
+    }
+
+    /// O nouă linie de timp pentru piesa care se redă deja (ex. estimarea
+    /// ceasului s-a rafinat cu câteva ms). Dacă playerul e deja aproape de
+    /// noua țintă, doar mutăm linia de timp: fără seek, fără să oprim o
+    /// corecție de viteză în curs. Întoarce `true` dacă a fost suficient.
+    fn retime(&mut self, s: &Scheduled) -> bool {
+        let Some(t) = self.timeline else { return false };
+        if s.paused || t.paused || self.paused {
+            return false;
+        }
+        let new = Timeline {
+            position_ms: s.position_ms,
+            at: s.at,
+            paused: false,
+        };
+        let expected = self.expected_ms(&new, Instant::now());
+        let actual = self.output.position().as_secs_f64() * 1000.0;
+        if (expected - actual).abs() > SEEK_TOLERANCE.as_secs_f64() * 1000.0 {
+            return false;
+        }
+        self.pending = None;
+        self.timeline = Some(new);
+        true
     }
 
     /// Execută comanda programată: poziționează piesa și pornește / oprește.

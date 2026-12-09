@@ -66,7 +66,9 @@ pub struct RoomPlayer {
 }
 
 /// Dacă estimarea ceasului se mută cu mai mult de atât, reprogramăm ancora.
-const REAPPLY_OFFSET_CHANGE_MS: f64 = 5.0;
+/// (Ieftin: motorul audio doar își mută linia de timp, fără seek; așa
+/// urmărim și deriva lentă a ceasului de sistem față de server.)
+const REAPPLY_OFFSET_CHANGE_MS: f64 = 2.0;
 
 impl RoomPlayer {
     pub fn new(
