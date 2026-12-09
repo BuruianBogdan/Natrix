@@ -1,7 +1,9 @@
 <script lang="ts">
   // Ecranul principal: bara laterală, ecranul curent și player-ul jos.
   import { onMount } from "svelte";
+  import AudioSettings from "$lib/AudioSettings.svelte";
   import ConnectionBadge from "$lib/ConnectionBadge.svelte";
+  import DebugPanel from "$lib/DebugPanel.svelte";
   import LibraryView from "$lib/LibraryView.svelte";
   import Logo from "$lib/Logo.svelte";
   import NameDialog from "$lib/NameDialog.svelte";
@@ -14,6 +16,8 @@
   let screen = $state<Screen>("library");
   let ready = $state(false);
   let editingName = $state(false);
+  let showSettings = $state(false);
+  let showDebug = $state(false);
   // La prima pornire (fără nume salvat) cerem numele înainte de orice.
   let askName = $derived(ready && (!rooms.profile?.display_name || editingName));
 
@@ -24,7 +28,14 @@
   });
 
   // Space = play/pauză, dar nu când scrii într-un câmp de text.
+  // Ctrl/Cmd+Shift+D = ecranul de Debug (ascuns).
   function onKey(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyD") {
+      e.preventDefault();
+      showDebug = !showDebug;
+      return;
+    }
+    if (showSettings) return;
     const el = e.target as HTMLElement;
     if (e.code !== "Space" || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
     e.preventDefault();
@@ -53,6 +64,7 @@
           {#if rooms.room}<span class="pill">{rooms.room.members.length}</span>{/if}
         </button>
         <span class="nav-item soon" title="Vine în Faza 5">Voce</span>
+        <button class="nav-item" onclick={() => (showSettings = true)}>Setări audio</button>
       </nav>
       <div class="me">
         <button class="me-name" title="Schimbă numele" onclick={() => (editingName = true)}>
@@ -69,6 +81,14 @@
   </div>
   <PlayerBar />
 </div>
+
+{#if showSettings}
+  <AudioSettings onclose={() => (showSettings = false)} />
+{/if}
+
+{#if showDebug}
+  <DebugPanel onclose={() => (showDebug = false)} />
+{/if}
 
 {#if askName}
   <NameDialog onclose={() => (editingName = false)} />

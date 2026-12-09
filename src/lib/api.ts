@@ -25,7 +25,19 @@ export type AudioEvent =
   | { type: "StateChanged"; state: PlayerState }
   | { type: "Position"; position_ms: number; duration_ms: number }
   | { type: "TrackEnded"; track_id: string }
-  | { type: "Error"; message: string };
+  | { type: "Error"; message: string }
+  | { type: "Prepared"; track_id: string }
+  | ({ type: "Sync" } & SyncReport);
+
+/** Raportul corecției de drift (crates/audio: SyncReport), la ~500 ms. */
+export interface SyncReport {
+  expected_ms: number;
+  actual_ms: number;
+  drift_ms: number; // pozitiv = în urmă
+  rate: number; // 1 = viteză normală
+  seeked: boolean;
+  latency_ms: number;
+}
 
 export interface ScanReport {
   added: number;
@@ -47,6 +59,14 @@ export const api = {
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   next: () => invoke<void>("next"),
   previous: () => invoke<void>("previous"),
+
+  // Setări audio: offset de latență și calibrare.
+  getOutputLatency: () => invoke<number>("get_output_latency"),
+  setOutputLatency: (latencyMs: number) => invoke<number>("set_output_latency", { latencyMs: Math.round(latencyMs) }),
+  startCalibration: () =>
+    invoke<{ beats: number; interval_ms: number; starts_in_ms: number; warmup_beats: number }>("start_calibration"),
+  calibrationTap: () => invoke<number>("calibration_tap"),
+  finishCalibration: () => invoke<{ latency_ms: number; spread_ms: number; taps_used: number }>("finish_calibration"),
 
   /** Abonare la evenimentele player-ului printr-un Channel Tauri. */
   subscribePlayer(onEvent: (e: AudioEvent) => void) {

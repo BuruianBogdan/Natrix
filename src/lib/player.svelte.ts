@@ -1,6 +1,6 @@
 // Starea player-ului în UI, ca obiect reactiv Svelte 5 (runes).
 // Sursa de adevăr rămâne motorul Rust; aici doar oglindim ce ne trimite.
-import { api, type AudioEvent, type LibraryTrack, type PlayerState } from "./api";
+import { api, type AudioEvent, type LibraryTrack, type PlayerState, type SyncReport } from "./api";
 import { netApi } from "./net";
 import { rooms } from "./room.svelte";
 
@@ -16,6 +16,9 @@ class Player {
   current = $state<LibraryTrack | null>(null);
   coverUrl = $state<string | null>(null);
   error = $state<string | null>(null);
+  /** Ultimul raport de drift și istoricul recent (pentru ecranul de Debug). */
+  sync = $state<SyncReport | null>(null);
+  driftHistory = $state<number[]>([]);
 
   /** Toate piesele cunoscute, ca să găsim titlul după track_id. */
   private tracksById = new Map<string, LibraryTrack>();
@@ -63,7 +66,14 @@ class Player {
         setTimeout(() => (this.error = null), 5000);
         break;
       case "TrackEnded":
+      case "Prepared":
         break;
+      case "Sync": {
+        const { type: _, ...report } = e;
+        this.sync = report;
+        this.driftHistory = [...this.driftHistory.slice(-59), e.drift_ms];
+        break;
+      }
     }
   }
 
