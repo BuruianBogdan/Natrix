@@ -4,6 +4,7 @@
 //! aplicației. Logica reală (audio, bibliotecă, mai târziu sincronizare)
 //! trăiește în crate-urile din `crates/`, care nu depind de Tauri.
 
+mod audio_settings;
 mod commands;
 mod room;
 mod settings;
@@ -78,6 +79,11 @@ pub fn run() {
                 Arc::clone(&net.client),
             );
 
+            // Offset-ul de latență salvat se aplică de la pornire.
+            audio.send(natrix_audio::Command::SetLatency(
+                net.settings.lock().unwrap().output_latency_ms,
+            ));
+
             let state = AppState {
                 db_path,
                 library: Mutex::new(library),
@@ -90,6 +96,7 @@ pub fn run() {
             // noi/modificate sunt re-hash-uite, deci e rapid).
             commands::start_scan(app.handle().clone(), &state, None);
             app.manage(state);
+            app.manage(audio_settings::CalibrationState::default());
 
             // Ne conectăm la server (dacă avem deja un nume). Clientul de
             // rețea are nevoie de runtime-ul tokio, deci îl pornim dintr-un task.
@@ -132,6 +139,11 @@ pub fn run() {
             room::room_remove,
             room::room_move,
             room::room_set_host_only,
+            audio_settings::get_output_latency,
+            audio_settings::set_output_latency,
+            audio_settings::start_calibration,
+            audio_settings::calibration_tap,
+            audio_settings::finish_calibration,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației Tauri");

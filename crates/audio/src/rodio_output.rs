@@ -2,6 +2,7 @@
 //! în Faza 4 o înlocuim cu un motor propriu symphonia + cpal).
 
 use crate::Output;
+use rodio::source::SineWave;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use std::fs::File;
 use std::io::BufReader;
@@ -18,6 +19,14 @@ pub struct RodioOutput {
     volume: f32,
     /// Piesa următoare, deja deschisă și cu decodorul pregătit.
     preloaded: Option<(PathBuf, rodio::Decoder<BufReader<File>>)>,
+    // Poziția în fișier cu viteză variabilă. rodio schimbă viteza prin rata
+    // de eșantionare, iar `get_pos()` numără atunci timpul de REDARE (cât a
+    // consumat placa), nu poziția din fișier. Așa că integrăm noi:
+    //   poziție = base_source + (get_pos() − base_played) × rate
+    // și mutăm „baza" la fiecare schimbare de viteză sau seek.
+    rate: f64,
+    base_source: Duration,
+    base_played: Duration,
 }
 
 impl RodioOutput {
@@ -33,6 +42,9 @@ impl RodioOutput {
             device,
             volume: 1.0,
             preloaded: None,
+            rate: 1.0,
+            base_source: Duration::ZERO,
+            base_played: Duration::ZERO,
         })
     }
 }
@@ -72,6 +84,9 @@ impl Output for RodioOutput {
         }
         player.append(decoder);
         self.player = player;
+        self.rate = 1.0;
+        self.base_source = Duration::ZERO;
+        self.base_played = Duration::ZERO;
         Ok(duration)
     }
 
@@ -90,7 +105,30 @@ impl Output for RodioOutput {
     fn seek(&mut self, position: Duration) -> Result<(), String> {
         self.player
             .try_seek(position)
-            .map_err(|e| format!("seek eșuat: {e}"))
+            .map_err(|e| format!("seek eșuat: {e}"))?;
+        self.base_source = position;
+        self.base_played = self.player.get_pos();
+        Ok(())
+    }
+
+    fn set_speed(&mut self, rate: f64) {
+        if (rate - self.rate).abs() < 1e-6 {
+            return;
+        }
+        // Fixăm poziția de până acum la vechea viteză, apoi schimbăm.
+        self.base_source = self.position();
+        self.base_played = self.player.get_pos();
+        self.rate = rate;
+        self.player.set_speed(rate as f32);
+    }
+
+    fn play_click(&mut self, delay: Duration) {
+        // 40 ms de ton la 1 kHz, încet; mixerul îl suprapune peste muzică.
+        let click = SineWave::new(1000.0)
+            .take_duration(Duration::from_millis(40))
+            .amplify(0.25)
+            .delay(delay);
+        self.device.mixer().add(click);
     }
 
     fn set_volume(&mut self, volume: f32) {
@@ -99,7 +137,8 @@ impl Output for RodioOutput {
     }
 
     fn position(&self) -> Duration {
-        self.player.get_pos()
+        let played = self.player.get_pos().saturating_sub(self.base_played);
+        self.base_source + played.mul_f64(self.rate)
     }
 
     fn is_finished(&self) -> bool {

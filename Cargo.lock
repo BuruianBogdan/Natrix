@@ -2620,6 +2620,7 @@ dependencies = [
  "natrix-library",
  "natrix-net",
  "natrix-protocol",
+ "natrix-sync",
  "serde",
  "serde_json",
  "tauri",
@@ -2636,6 +2637,7 @@ name = "natrix-audio"
 version = "0.1.0"
 dependencies = [
  "natrix-core",
+ "natrix-sync",
  "rodio",
  "serde",
  "tracing",

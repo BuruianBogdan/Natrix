@@ -150,6 +150,7 @@ async fn forward(
                 if status.room.is_none() && room.lock().unwrap().take().is_some() {
                     player.leave();
                 }
+                player.on_status(status);
             }
         }
         if let Some(ch) = channel.lock().unwrap().as_ref() {

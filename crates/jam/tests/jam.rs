@@ -152,8 +152,10 @@ impl Participant {
         );
         tokio::spawn(async move {
             while let Some(e) = net_events.recv().await {
-                if let NetEvent::Server { message } = e {
-                    player.on_server(&message);
+                match e {
+                    NetEvent::Server { message } => player.on_server(&message),
+                    NetEvent::Status { status } => player.on_status(&status),
+                    NetEvent::Identity { .. } => {}
                 }
             }
         });
@@ -357,4 +359,143 @@ async fn trei_participanti_pornesc_si_opresc_piesa_in_acelasi_moment() {
         pos_a > Duration::from_millis(400),
         "a mers ~0,8 s înainte de pauză: {pos_a:?}"
     );
+}
+
+/// Un proxy TCP pe care îl putem „tăia" (cădere de rețea).
+struct Proxy {
+    url: String,
+    conns: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl Proxy {
+    async fn start(server_url: &str) -> Self {
+        let upstream: std::net::SocketAddr = server_url
+            .trim_start_matches("ws://")
+            .trim_end_matches("/ws")
+            .parse()
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let conns: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::default();
+        let list = conns.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut inbound, _) = listener.accept().await.unwrap();
+                list.lock().unwrap().push(tokio::spawn(async move {
+                    if let Ok(mut out) = tokio::net::TcpStream::connect(upstream).await {
+                        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut out).await;
+                    }
+                }));
+            }
+        });
+        Self {
+            url: format!("ws://{addr}/ws"),
+            conns,
+        }
+    }
+
+    fn cut(&self) {
+        for t in self.conns.lock().unwrap().drain(..) {
+            t.abort();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dupa_reconectare_se_resincronizeaza_din_snapshot() {
+    let url = start_server().await;
+    let proxy = Proxy::start(&url).await;
+    let ana = Participant::start(&url, "Ana", &[("la.wav", 440.0)]).await;
+    // Bob trece prin proxy, ca să-i putem tăia rețeaua.
+    let bob = Participant::start(&proxy.url, "Bob", &[("la.wav", 440.0)]).await;
+
+    ana.client(|c| c.create_room());
+    let code = ana.wait_room().await;
+    bob.client(|c| c.join_room(&code));
+    bob.wait_room().await;
+
+    let la = ana.library.search("la").unwrap().remove(0);
+    ana.client(|c| {
+        c.room_request(RoomRequest::AddToQueue {
+            track: TrackInfo {
+                track_id: la.track.id,
+                title: la.track.title.clone(),
+                artist: la.track.artist.clone(),
+                duration_ms: la.track.duration.as_millis() as u64,
+            },
+            play_now: true,
+        })
+    });
+    ana.wait_for(|e| matches!(e, Ev::Resume { .. })).await;
+    bob.wait_for(|e| matches!(e, Ev::Resume { .. })).await;
+    let loads_before = bob
+        .log()
+        .iter()
+        .filter(|(_, e)| matches!(e, Ev::Load { .. }))
+        .count();
+
+    // Bob pierde rețeaua; între timp Ana pune pauză.
+    proxy.cut();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ana.client(|c| c.room_request(RoomRequest::Pause));
+    let (_, ana_pause) = ana.wait_for(|e| matches!(e, Ev::Pause { .. })).await;
+
+    // Bob se reconectează singur, primește snapshot-ul camerei (cu pauza)
+    // și se oprește la aceeași poziție, fără să reîncarce piesa.
+    let (_, bob_pause) = bob.wait_for(|e| matches!(e, Ev::Pause { .. })).await;
+    let (Ev::Pause { position: pa }, Ev::Pause { position: pb }) = (ana_pause, bob_pause) else {
+        unreachable!()
+    };
+    eprintln!(
+        "după reconectare: poziția la pauză diferă cu {:.2} ms",
+        ms(pa.abs_diff(pb))
+    );
+    assert!(
+        pa.abs_diff(pb) < Duration::from_millis(40),
+        "{pa:?} vs {pb:?}"
+    );
+    let loads_after = bob
+        .log()
+        .iter()
+        .filter(|(_, e)| matches!(e, Ev::Load { .. }))
+        .count();
+    assert_eq!(loads_after, loads_before, "aceeași piesă nu se reîncarcă");
+
+    // Reluarea de după reconectare pornește din nou deodată.
+    let resumes = |p: &Participant| {
+        p.log()
+            .iter()
+            .filter(|(_, e)| matches!(e, Ev::Resume { .. }))
+            .count()
+    };
+    let (ra, rb) = (resumes(&ana), resumes(&bob));
+    ana.client(|c| c.room_request(RoomRequest::Resume));
+    let wait_resume = |p: &Participant, n: usize| {
+        let log = p.audio.0.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let found = log
+                        .lock()
+                        .unwrap()
+                        .log
+                        .iter()
+                        .filter(|(_, e)| matches!(e, Ev::Resume { .. }))
+                        .nth(n)
+                        .map(|(t, _)| *t);
+                    if let Some(t) = found {
+                        return t;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let ta = wait_resume(&ana, ra).await;
+    let tb = wait_resume(&bob, rb).await;
+    let gap = if ta > tb { ta - tb } else { tb - ta };
+    eprintln!("reluare după reconectare: diferență {:.2} ms", ms(gap));
+    assert!(gap < Duration::from_millis(15));
 }

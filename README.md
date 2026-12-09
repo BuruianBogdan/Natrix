@@ -24,6 +24,9 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - **Ascultare sincronizată:** camera are o coadă comună. Adaugi piese din Bibliotecă cu dublu-click sau cu ＋, le reordonezi prin drag și le ștergi. Play, pauza, seek-ul și skip-ul se aplică tuturor în același moment.
 - Fiecare ascultă **propria copie** a piesei. Aplicația o caută în biblioteca ta după hash, apoi după titlu + artist + durată. Dacă nu o ai, vezi „Lipsește la tine” și ai liniște până la următoarea. Nu se transferă niciun fișier.
 - Host-ul poate activa „Doar eu controlez redarea”. Ceilalți pot doar să adauge în coadă.
+- **Corecția de drift:** la fiecare ~500 ms, playerul își compară poziția cu cea a camerei. Sub 30 ms nu face nimic. Între 30 și 500 ms ajustează ușor viteza (implicit maxim ±2%). Peste 500 ms face seek.
+- **Setări audio:** offset de latență per dispozitiv (de exemplu, căști Bluetooth), cu un asistent de calibrare pe bază de metronom.
+- **Ecran de Debug** (Ctrl/Cmd+Shift+D): offset-ul ceasului, RTT, poziția așteptată și cea reală, drift-ul, corecția activă și versiunea stării.
 
 ## Stack
 
@@ -130,6 +133,7 @@ cargo clippy --workspace --all-targets -- -D warnings    # lint
 cargo fmt --all                                          # formatare
 npm run check                                            # verificare Svelte + TypeScript
 cargo run -p natrix-audio --example play -- a.mp3 b.flac # motorul audio, fără interfață
+cargo test -p natrix-sync --test precision -- --nocapture   # simularea de precizie cu 3 clienți
 npm run tauri build                                      # build de release
 ```
 
@@ -138,10 +142,11 @@ npm run tauri build                                      # build de release
 - [x] **Faza 0 – Fundație:** workspace Cargo, Tauri 2 + Svelte, CI
 - [x] **Faza 1 – Player local:** bibliotecă (scanare, tag-uri, hash, SQLite), motor audio, interfață bibliotecă + player
 - [x] **Faza 2 – Server + camere:** axum, actor per cameră, cod de invitație, WebSocket, reconectare, host automat
-- [ ] **Faza 3 – Sincronizare MVP:** coadă comună, ping NTP, ancoră de timp, intrare târzie în cameră; 2 PC-uri sub 100 ms
+- [x] **Faza 3 – Sincronizare MVP:** coadă comună, ping NTP, ancoră de timp, intrare târzie în cameră; sub 50 ms între clienți
   - [x] 3A: sincronizarea ceasului și ancora de redare
   - [x] 3B: coada comună, cereri de redare cu versiuni, starea Waiting, piese lipsă
-  - [ ] măsurătoare reală pe 2 calculatoare diferite
+  - [x] 3C: corecția de drift, offset de latență cu calibrare, ecran de Debug, robustețe la reconectare
+  - [ ] de confirmat: măsurătoare acustică pe 2 calculatoare diferite (în simulare: max 47,9 ms)
 - [ ] **Faza 4 – Motor audio propriu:** symphonia + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
 - [ ] **Faza 5 – Voce v1:** Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer, ducking
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta

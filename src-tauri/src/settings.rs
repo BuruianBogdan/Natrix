@@ -16,6 +16,9 @@ pub struct Settings {
     pub device_token: Option<String>,
     /// Adresa WebSocket a serverului.
     pub server_url: String,
+    /// Întârzierea ieșirii audio a acestui dispozitiv (ms), ex. ~200 pentru
+    /// căști Bluetooth. Redarea sincronizată compensează cu atât.
+    pub output_latency_ms: i64,
 }
 
 impl Default for Settings {
@@ -24,6 +27,7 @@ impl Default for Settings {
             display_name: None,
             device_token: None,
             server_url: DEFAULT_SERVER_URL.into(),
+            output_latency_ms: 0,
         }
     }
 }
