@@ -22,3 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 canario-core = { workspace = true }
 canario-audio = { workspace = true }
+tauri-plugin-dialog = "2"
+canario-library = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
