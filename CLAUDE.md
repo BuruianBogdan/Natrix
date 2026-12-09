@@ -1,4 +1,4 @@
-# Natrix: context pentru Claude
+# Natrix: context pentru asistent
 
 Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotify Jam), plus voice chat ușor pentru gameri. Planul complet, cu deciziile și motivele lor, este în `docs/PLAN.md`; citește-l înainte de o fază nouă.
 
