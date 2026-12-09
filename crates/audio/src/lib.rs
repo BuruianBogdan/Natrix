@@ -1,12 +1,43 @@
-//! Scheletul motorului audio Natrix.
+//! Motorul audio Natrix.
 //!
-//! Plan (vezi docs/PLAN.md):
-//! - Faza 0–3: prototip cu `rodio`.
-//! - Faza 4: motor propriu symphonia + cpal, rulat ca ACTOR pe un fir separat;
-//!   restul aplicației îi trimite comenzi prin canale, nu îl apelează direct.
+//! # De ce rulează pe un fir separat (modelul „actor")
+//!
+//! Motorul audio e un **actor**: un fir de execuție care deține singur tot
+//! ce ține de sunet (dispozitivul de ieșire, player-ul, coada) și cu care
+//! restul aplicației vorbește DOAR prin mesaje:
+//!
+//! ```text
+//!   UI / comenzi Tauri ──Command──►  [ fir audio ]  ──Event──►  UI (Channel)
+//! ```
+//!
+//! Motivele:
+//! 1. **Nimeni nu blochează sunetul.** O comandă Tauri lentă, o scanare a
+//!    bibliotecii sau un UI ocupat nu pot întârzia firul audio, pentru că nu
+//!    împart nimic cu el. Fără mutex-uri partajate = fără blocaje.
+//! 2. **Proprietate simplă.** Obiectele rodio/cpal nu pot fi mutate liber
+//!    între fire (`!Send` pe unele platforme). Le creăm direct în firul audio
+//!    și nu pleacă niciodată de acolo.
+//! 3. **Timing precis pentru Faza 3.** Sincronizarea cu prietenii va spune
+//!    „pornește piesa X exact la ora de server T". Un fir dedicat, care nu
+//!    face altceva, poate executa comanda la momentul potrivit; în Faza 4
+//!    același fir va număra cadrele audio scrise pentru precizie sub 50 ms.
+//! 4. **Ordine garantată.** Comenzile vin printr-un canal, deci se execută
+//!    în ordinea trimiterii (Pause după Play nu poate „sări" înaintea lui).
+//!
+//! Partea de sunet propriu-zisă e ascunsă în trăsătura [`Output`]. În
+//! aplicație folosim [`RodioOutput`]; în teste un `Output` fals, deci testele
+//! nu au nevoie de placă de sunet (merg și în CI).
+
+mod actor;
+mod rodio_output;
+
+pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, spawn};
+pub use rodio_output::RodioOutput;
 
 use natrix_core::TrackId;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::Duration;
 
 /// Starea player-ului, așa cum o vede UI-ul.
 ///
@@ -35,6 +66,25 @@ impl PlayerState {
             | Self::Paused { track_id, .. } => Some(track_id),
         }
     }
+}
+
+/// Ieșirea audio, văzută de actor. O implementare redă o singură piesă la
+/// un moment dat; coada și logica „piesa următoare" sunt în actor.
+pub trait Output {
+    /// Încarcă și pornește fișierul (înlocuiește ce era înainte).
+    /// Întoarce durata, dacă decodorul o știe.
+    fn load(&mut self, path: &Path) -> Result<Option<Duration>, String>;
+    fn pause(&mut self);
+    fn resume(&mut self);
+    /// Oprește și golește.
+    fn stop(&mut self);
+    fn seek(&mut self, position: Duration) -> Result<(), String>;
+    /// Volum liniar, 0.0 = mut, 1.0 = original.
+    fn set_volume(&mut self, volume: f32);
+    /// Poziția curentă în piesă.
+    fn position(&self) -> Duration;
+    /// `true` când piesa încărcată s-a terminat.
+    fn is_finished(&self) -> bool;
 }
 
 #[cfg(test)]

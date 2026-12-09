@@ -1,4 +1,4 @@
-// Prevents additional console window on Windows in release, DO NOT REMOVE!!
+// Pe Windows, în release, nu deschidem o fereastră de consolă lângă aplicație.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
