@@ -1,0 +1,22 @@
+[package]
+name = "natrix-jam"
+description = "Redarea comună pe un calculator: traduce starea camerei în comenzi audio locale. Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+natrix-audio = { workspace = true }
+natrix-library = { workspace = true }
+natrix-net = { workspace = true }
+natrix-protocol = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+natrix-server = { path = "../server" }
+natrix-core = { workspace = true }
+tokio = { workspace = true }
+tempfile = { workspace = true }
+axum = { workspace = true }

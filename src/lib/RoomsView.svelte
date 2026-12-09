@@ -2,7 +2,8 @@
   // Ecranul Camere: Lobby (creează / intră) sau camera curentă.
   import ConnectionBadge from "./ConnectionBadge.svelte";
   import Logo from "./Logo.svelte";
-  import { normalizeCode } from "./net";
+  import RoomQueue from "./RoomQueue.svelte";
+  import { netApi, normalizeCode } from "./net";
   import { rooms } from "./room.svelte";
 
   let codeInput = $state("");
@@ -22,6 +23,15 @@
     setTimeout(() => (copied = false), 1500);
   }
 
+  // În starea Waiting: ✓ gata, ✗ îi lipsește piesa, … încă se încarcă.
+  function readyMark(deviceId: string) {
+    const r = rooms.readiness;
+    if (!r || !rooms.playback?.waiting) return null;
+    if (r.ready.includes(deviceId)) return { sign: "✓", cls: "ok", title: "Piesa e încărcată" };
+    if (r.missing.includes(deviceId)) return { sign: "✗", cls: "no", title: "Nu are piesa" };
+    return { sign: "…", cls: "wait", title: "Se încarcă" };
+  }
+
   // Codul afișat în două grupe, mai ușor de dictat: „K7M PQ2”.
   let prettyCode = $derived(rooms.room ? `${rooms.room.code.slice(0, 3)} ${rooms.room.code.slice(3)}` : "");
 </script>
@@ -34,6 +44,7 @@
 
   {#if rooms.room}
     <div class="room">
+      <div class="side">
       <div class="code-card">
         <span class="muted small">Cod de invitație</span>
         <div class="code">{prettyCode}</div>
@@ -57,11 +68,32 @@
               {#if !m.connected}
                 <span class="muted small">se reconectează…</span>
               {/if}
+              {#if readyMark(m.device_id)}
+                {@const mark = readyMark(m.device_id)!}
+                <span class="mark {mark.cls}" title={mark.title}>{mark.sign}</span>
+              {/if}
             </li>
           {/each}
         </ul>
+
+        {#if rooms.amHost}
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={rooms.room.host_only}
+              onchange={(e) => rooms.request(netApi.setHostOnly(e.currentTarget.checked))}
+            />
+            <span class="track"><span class="knob"></span></span>
+            Doar eu controlez redarea
+          </label>
+        {:else if rooms.room.host_only}
+          <p class="muted small">👑 Doar host-ul controlează redarea. Tu poți adăuga piese în coadă.</p>
+        {/if}
+
         <button class="leave" onclick={() => rooms.leave()}>Ieși din cameră</button>
       </div>
+      </div>
+      <RoomQueue />
     </div>
   {:else}
     <div class="lobby">
@@ -164,9 +196,64 @@
   }
   .room {
     display: grid;
-    grid-template-columns: minmax(240px, 300px) 1fr;
-    gap: 1.25rem;
+    grid-template-columns: minmax(240px, 280px) 1fr;
+    gap: 1.5rem;
     align-items: start;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .mark {
+    font-weight: 700;
+    width: 1rem;
+    text-align: center;
+  }
+  .mark.ok {
+    color: #5fbf5f;
+  }
+  .mark.no {
+    color: #d9534f;
+  }
+  .mark.wait {
+    color: var(--accent);
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.9rem;
+    margin-bottom: 1rem;
+    cursor: pointer;
+    user-select: none;
+  }
+  .switch input {
+    display: none;
+  }
+  .switch .track {
+    width: 34px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--border);
+    position: relative;
+    transition: background 0.15s;
+  }
+  .switch .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text);
+    transition: transform 0.15s;
+  }
+  .switch input:checked + .track {
+    background: var(--green);
+  }
+  .switch input:checked + .track .knob {
+    transform: translateX(16px);
   }
   .code-card {
     background: var(--panel);

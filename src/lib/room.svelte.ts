@@ -1,10 +1,13 @@
 // Starea reactivă pentru camere și conexiune. Sursa de adevăr e în Rust
 // (crates/net + src-tauri/src/room.rs); aici oglindim ce primim.
+import { listen } from "@tauri-apps/api/event";
 import {
   netApi,
   type ConnectionStatus,
+  type LocalStatus,
   type NetEvent,
   type Profile,
+  type QueueItem,
   type RoomView,
   type ServerMessage,
 } from "./net";
@@ -14,7 +17,34 @@ class RoomStore {
   status = $state<ConnectionStatus | null>(null);
   room = $state<RoomView | null>(null);
   error = $state<string | null>(null);
+  /** Ce lipsește din biblioteca mea / ce piesă locală corespunde (din Rust). */
+  local = $state<LocalStatus>({ missing: [], local_ids: {} });
+  /** Cine a confirmat piesa curentă în starea Waiting. */
+  readiness = $state<{ item: string; ready: string[]; missing: string[] } | null>(null);
   private errorTimer: ReturnType<typeof setTimeout> | undefined;
+
+  get inRoom() {
+    return this.room !== null;
+  }
+
+  /** Pot controla redarea? (Nu, dacă host-ul a activat „Doar eu controlez”.) */
+  get canControl() {
+    return !!this.room && (!this.room.host_only || this.amHost);
+  }
+
+  get playback() {
+    return this.room?.playback ?? null;
+  }
+
+  /** Elementul de coadă care se redă (sau se încarcă) acum. */
+  get currentItem(): QueueItem | null {
+    const p = this.playback;
+    return p ? (this.room?.queue.find((q) => q.id === p.queue_item_id) ?? null) : null;
+  }
+
+  isMissing(queueItemId: string) {
+    return this.local.missing.includes(queueItemId);
+  }
 
   /** ID-ul meu public (după ce serverul ne-a identificat). */
   get myId() {
@@ -26,6 +56,7 @@ class RoomStore {
   }
 
   async init() {
+    await listen<LocalStatus>("room://local", (e) => (this.local = e.payload));
     await netApi.subscribe((e) => this.onEvent(e));
     this.profile = await netApi.getProfile();
     this.status = await netApi.getConnectionStatus();
@@ -49,6 +80,11 @@ class RoomStore {
 
   async leave() {
     await this.run(netApi.leaveRoom());
+  }
+
+  /** Rulează o cerere către cameră; erorile apar ca mesaj scurt. */
+  async request(p: Promise<void>) {
+    await this.run(p);
   }
 
   private async run(p: Promise<void>) {
@@ -83,10 +119,42 @@ class RoomStore {
     const r = this.room;
     switch (m.type) {
       case "RoomJoined":
-        this.room = { code: m.code, members: m.members, host_id: m.host_id, playback: m.playback };
+        this.room = {
+          code: m.code,
+          members: m.members,
+          host_id: m.host_id,
+          playback: m.playback,
+          queue: m.queue,
+          host_only: m.host_only,
+          version: m.version,
+        };
+        this.readiness = null;
         break;
       case "RoomLeft":
         this.room = null;
+        this.readiness = null;
+        break;
+      case "PlaybackUpdate":
+        if (r) {
+          r.playback = m.playback;
+          r.version = m.version;
+        }
+        if (!m.playback?.waiting) this.readiness = null;
+        break;
+      case "QueueUpdate":
+        if (r) {
+          r.queue = m.queue;
+          r.version = m.version;
+        }
+        break;
+      case "HostOnlyChanged":
+        if (r) {
+          r.host_only = m.host_only;
+          r.version = m.version;
+        }
+        break;
+      case "ReadyStatus":
+        this.readiness = { item: m.queue_item_id, ready: m.ready, missing: m.missing };
         break;
       case "MemberJoined":
         if (r) r.members.push(m.member);
@@ -101,7 +169,8 @@ class RoomStore {
         if (r) r.host_id = m.host_id;
         break;
       case "Error":
-        this.showError(m.message);
+        // O cerere pe o stare veche: starea nouă a venit deja, doar anunțăm.
+        this.showError(m.code === "StaleVersion" ? "Altcineva a schimbat redarea chiar atunci. Încearcă din nou." : m.message);
         break;
     }
   }

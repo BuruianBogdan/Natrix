@@ -1,6 +1,8 @@
 // Starea player-ului în UI, ca obiect reactiv Svelte 5 (runes).
 // Sursa de adevăr rămâne motorul Rust; aici doar oglindim ce ne trimite.
 import { api, type AudioEvent, type LibraryTrack, type PlayerState } from "./api";
+import { netApi } from "./net";
+import { rooms } from "./room.svelte";
 
 class Player {
   state = $state<PlayerState>({ state: "Idle" });
@@ -89,18 +91,47 @@ class Player {
     }
   }
 
+  // Când ești într-o cameră, butoanele NU comandă direct playerul local:
+  // trimit cereri camerei, iar serverul programează aceeași comandă pentru
+  // toți (inclusiv pentru tine). Volumul rămâne local.
+
+  /** În cameră: se redă (nu e pauză și nu se încarcă). */
+  get roomPlaying() {
+    const p = rooms.playback;
+    return !!p && !p.paused && !p.waiting;
+  }
+
   play(track: LibraryTrack, queue: LibraryTrack[]) {
+    if (rooms.inRoom) {
+      // În cameră: adaugă în coadă; dacă nu se redă nimic, o și pornește.
+      return rooms.request(netApi.add(track.id, !rooms.playback));
+    }
     return api.playTrack(track.id, queue.map((t) => t.id));
   }
 
   togglePlay() {
+    if (rooms.inRoom) {
+      const p = rooms.playback;
+      if (!p) return rooms.request(netApi.play(null));
+      if (p.waiting) return;
+      return rooms.request(p.paused ? netApi.resume() : netApi.pause());
+    }
     if (this.state.state === "Playing") return api.pause();
     if (this.state.state === "Paused") return api.resume();
   }
 
+  next() {
+    return rooms.inRoom ? rooms.request(netApi.skip()) : api.next();
+  }
+
+  previous() {
+    // În cameră, „înapoi” repornește piesa curentă pentru toți.
+    return rooms.inRoom ? rooms.request(netApi.seek(0)) : api.previous();
+  }
+
   seek(ms: number) {
     this.setBase(ms);
-    return api.seek(ms);
+    return rooms.inRoom ? rooms.request(netApi.seek(ms)) : api.seek(ms);
   }
 
   setVolume(v: number) {

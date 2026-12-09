@@ -38,14 +38,18 @@ pub struct AppState {
 impl AppState {
     pub async fn new(config: &Config) -> Result<Self, sqlx::Error> {
         let db = db::Db::open(&config.database_url).await?;
+        let started = Instant::now();
         let timings = RoomTimings {
             reconnect_grace: config.reconnect_grace,
             empty_ttl: config.empty_room_ttl,
+            schedule_lead: config.schedule_lead,
+            ready_timeout: config.ready_timeout,
+            clock: started,
         };
         Ok(Self {
             registry: Registry::new(db.clone(), timings),
             db,
-            started: Instant::now(),
+            started,
         })
     }
 

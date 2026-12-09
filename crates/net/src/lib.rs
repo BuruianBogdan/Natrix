@@ -28,7 +28,7 @@
 
 mod session;
 
-use natrix_protocol::ServerMessage;
+use natrix_protocol::{ServerMessage, TrackInfo};
 use natrix_sync::ClockSync;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -99,6 +99,33 @@ pub enum NetEvent {
     Server { message: ServerMessage },
 }
 
+/// O cerere către camera curentă. Clientul îi adaugă singur `version`-ul
+/// stării camerei pe care a văzut-o ultima dată.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RoomRequest {
+    /// Pornește un element din coadă, sau (fără ID) continuă / pornește prima piesă.
+    Play(Option<String>),
+    Pause,
+    Resume,
+    Seek(u64),
+    Skip,
+    AddToQueue {
+        track: TrackInfo,
+        play_now: bool,
+    },
+    Remove(String),
+    Move {
+        queue_item_id: String,
+        to_index: usize,
+    },
+    SetHostOnly(bool),
+    /// Răspunsul la starea Waiting.
+    Ready {
+        queue_item_id: String,
+        found: bool,
+    },
+}
+
 /// Comenzile trimise task-ului din fundal.
 #[derive(Debug)]
 pub(crate) enum NetCommand {
@@ -106,6 +133,7 @@ pub(crate) enum NetCommand {
     JoinRoom(String),
     LeaveRoom,
     SetName(String),
+    Room(RoomRequest),
     Shutdown,
 }
 
@@ -177,6 +205,11 @@ impl NetClient {
     /// Iese din camera curentă.
     pub fn leave_room(&self) {
         let _ = self.commands.send(NetCommand::LeaveRoom);
+    }
+
+    /// Trimite o cerere de redare / coadă către camera curentă.
+    pub fn room_request(&self, request: RoomRequest) {
+        let _ = self.commands.send(NetCommand::Room(request));
     }
 
     /// Schimbă numele afișat (clientul se reconectează și revine în cameră).

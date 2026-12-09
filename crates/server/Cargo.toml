@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 natrix-protocol = { workspace = true }
+natrix-sync = { workspace = true }
 axum = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }

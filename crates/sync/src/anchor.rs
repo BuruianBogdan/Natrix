@@ -37,6 +37,7 @@ mod tests {
             position_ms,
             at_server_ms,
             paused,
+            waiting: false,
             version: 1,
         }
     }

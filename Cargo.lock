@@ -2616,6 +2616,7 @@ version = "0.1.0"
 dependencies = [
  "natrix-audio",
  "natrix-core",
+ "natrix-jam",
  "natrix-library",
  "natrix-net",
  "natrix-protocol",
@@ -2647,6 +2648,23 @@ dependencies = [
  "blake3",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "natrix-jam"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "natrix-audio",
+ "natrix-core",
+ "natrix-library",
+ "natrix-net",
+ "natrix-protocol",
+ "natrix-server",
+ "serde",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2697,6 +2715,7 @@ dependencies = [
  "futures-util",
  "natrix-net",
  "natrix-protocol",
+ "natrix-sync",
  "rand 0.10.5",
  "serde",
  "serde_json",

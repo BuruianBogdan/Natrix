@@ -6,6 +6,8 @@
   import { api, formatTime, type LibraryTrack, type ScanReport } from "./api";
   import { player } from "./player.svelte";
   import Logo from "./Logo.svelte";
+  import { netApi } from "./net";
+  import { rooms } from "./room.svelte";
 
   let tracks = $state<LibraryTrack[]>([]);
   let query = $state("");
@@ -77,7 +79,7 @@
   {:else}
     <div class="table">
       <div class="row head">
-        <span>#</span><span>Titlu</span><span>Artist</span><span>Album</span><span class="right">Durată</span>
+        <span>#</span><span>Titlu</span><span>Artist</span><span>Album</span><span class="right">Durată</span><span></span>
       </div>
       {#each tracks as t, i (t.path)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -105,6 +107,18 @@
           <span class="muted">{t.artist ?? "—"}</span>
           <span class="muted">{t.album ?? "—"}</span>
           <span class="muted right">{formatTime(t.duration)}</span>
+          <span class="right">
+            {#if rooms.inRoom}
+              <button
+                class="add"
+                title="Adaugă în coada camerei"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  rooms.request(netApi.add(t.id, false));
+                }}>＋</button
+              >
+            {/if}
+          </span>
         </div>
       {/each}
     </div>
@@ -152,7 +166,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 2.5rem 2fr 1.3fr 1.3fr 4rem;
+    grid-template-columns: 2.5rem 2fr 1.3fr 1.3fr 4rem 2rem;
     gap: 0.75rem;
     padding: 0.45rem 0.75rem;
     border-radius: 6px;
@@ -187,6 +201,20 @@
   }
   .right {
     text-align: right;
+  }
+  .add {
+    background: transparent;
+    color: var(--muted);
+    padding: 0 0.3rem;
+    border-radius: 4px;
+    visibility: hidden;
+  }
+  .row:hover .add {
+    visibility: visible;
+  }
+  .add:hover {
+    color: var(--accent);
+    background: var(--selected);
   }
   .slither path {
     fill: none;

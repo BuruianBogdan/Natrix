@@ -15,7 +15,22 @@ export interface RoomPlayback {
   position_ms: number;
   at_server_ms: number; // ceasul serverului
   paused: boolean;
+  waiting: boolean; // serverul așteaptă ca membrii să încarce piesa
   version: number;
+}
+
+/** Ce știe toată lumea despre o piesă din coadă (fișierul nu circulă). */
+export interface TrackInfo {
+  track_id: string;
+  title: string;
+  artist: string | null;
+  duration_ms: number;
+}
+
+export interface QueueItem {
+  id: string;
+  track: TrackInfo;
+  added_by: string;
 }
 
 export interface RoomView {
@@ -23,6 +38,15 @@ export interface RoomView {
   members: Member[];
   host_id: string;
   playback: RoomPlayback | null;
+  queue: QueueItem[];
+  host_only: boolean;
+  version: number;
+}
+
+/** Starea redării comune pe acest calculator (eveniment `room://local`). */
+export interface LocalStatus {
+  missing: string[]; // elementele de coadă care nu sunt în biblioteca mea
+  local_ids: Record<string, string>; // element de coadă -> ID-ul piesei mele
 }
 
 export type ConnectionState = "Connecting" | "Connected" | "Reconnecting" | "Failed";
@@ -42,7 +66,20 @@ export interface ConnectionStatus {
 /** Mesajele serverului (crates/protocol: ServerMessage, tag "type"). */
 export type ServerMessage =
   | { type: "Welcome"; device_id: string; device_token: string }
-  | { type: "RoomJoined"; code: string; members: Member[]; host_id: string; playback: RoomPlayback | null }
+  | {
+      type: "RoomJoined";
+      code: string;
+      members: Member[];
+      host_id: string;
+      playback: RoomPlayback | null;
+      queue: QueueItem[];
+      host_only: boolean;
+      version: number;
+    }
+  | { type: "PlaybackUpdate"; playback: RoomPlayback | null; version: number }
+  | { type: "QueueUpdate"; queue: QueueItem[]; version: number }
+  | { type: "HostOnlyChanged"; host_only: boolean; version: number }
+  | { type: "ReadyStatus"; queue_item_id: string; ready: string[]; missing: string[] }
   | { type: "MemberJoined"; member: Member }
   | { type: "MemberUpdated"; member: Member }
   | { type: "MemberLeft"; device_id: string }
@@ -71,6 +108,17 @@ export const netApi = {
   leaveRoom: () => invoke<void>("leave_room"),
   getConnectionStatus: () => invoke<ConnectionStatus | null>("get_connection_status"),
   getRoom: () => invoke<RoomView | null>("get_room"),
+
+  // Redarea comună (cererile pleacă la server; versiunea o pune clientul Rust).
+  play: (queueItemId: string | null = null) => invoke<void>("room_play", { queueItemId }),
+  pause: () => invoke<void>("room_pause"),
+  resume: () => invoke<void>("room_resume"),
+  seek: (positionMs: number) => invoke<void>("room_seek", { positionMs: Math.round(positionMs) }),
+  skip: () => invoke<void>("room_skip"),
+  add: (trackId: string, playNow = false) => invoke<void>("room_add", { trackId, playNow }),
+  remove: (queueItemId: string) => invoke<void>("room_remove", { queueItemId }),
+  move: (queueItemId: string, toIndex: number) => invoke<void>("room_move", { queueItemId, toIndex }),
+  setHostOnly: (hostOnly: boolean) => invoke<void>("room_set_host_only", { hostOnly }),
 
   subscribe(onEvent: (e: NetEvent) => void) {
     const channel = new Channel<NetEvent>();

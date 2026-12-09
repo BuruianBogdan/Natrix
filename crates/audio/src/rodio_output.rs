@@ -4,7 +4,8 @@
 use crate::Output;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use std::fs::File;
-use std::path::Path;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Ieșire pe dispozitivul audio implicit al sistemului.
@@ -15,6 +16,8 @@ pub struct RodioOutput {
     device: MixerDeviceSink,
     /// Volumul curent; îl reaplicăm pe fiecare `Player` nou.
     volume: f32,
+    /// Piesa următoare, deja deschisă și cu decodorul pregătit.
+    preloaded: Option<(PathBuf, rodio::Decoder<BufReader<File>>)>,
 }
 
 impl RodioOutput {
@@ -29,16 +32,31 @@ impl RodioOutput {
             player,
             device,
             volume: 1.0,
+            preloaded: None,
         })
     }
 }
 
+fn open_decoder(path: &Path) -> Result<rodio::Decoder<BufReader<File>>, String> {
+    let file = File::open(path).map_err(|e| format!("nu pot deschide fișierul: {e}"))?;
+    // `try_from(File)` setează automat lungimea => seek și durată corecte.
+    rodio::Decoder::try_from(file).map_err(|e| format!("nu pot decoda fișierul: {e}"))
+}
+
 impl Output for RodioOutput {
-    fn load(&mut self, path: &Path) -> Result<Option<Duration>, String> {
-        let file = File::open(path).map_err(|e| format!("nu pot deschide fișierul: {e}"))?;
-        // `try_from(File)` setează automat lungimea => seek și durată corecte.
-        let decoder =
-            rodio::Decoder::try_from(file).map_err(|e| format!("nu pot decoda fișierul: {e}"))?;
+    fn preload(&mut self, path: &Path) {
+        if self.preloaded.as_ref().is_some_and(|(p, _)| p == path) {
+            return;
+        }
+        // O eroare aici nu contează: `load` o va raporta la momentul potrivit.
+        self.preloaded = open_decoder(path).ok().map(|d| (path.to_owned(), d));
+    }
+
+    fn load(&mut self, path: &Path, paused: bool) -> Result<Option<Duration>, String> {
+        let decoder = match self.preloaded.take() {
+            Some((p, d)) if p == path => d,
+            _ => open_decoder(path)?,
+        };
         let duration = decoder.total_duration();
 
         // Un `Player` nou pentru fiecare piesă. De ce nu `clear()` + `append()`
@@ -49,6 +67,9 @@ impl Output for RodioOutput {
         // singur când e distrus (drop) la atribuirea de mai jos.
         let player = Player::connect_new(self.device.mixer());
         player.set_volume(self.volume);
+        if paused {
+            player.pause();
+        }
         player.append(decoder);
         self.player = player;
         Ok(duration)

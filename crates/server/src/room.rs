@@ -21,14 +21,18 @@
 //!   două lacăte luate în ordine greșită.
 //!
 //! Prețul: comunicarea e asincronă (trimiți un mesaj, nu apelezi o funcție).
-//! În Faza 3 câștigăm însă exact ce ne trebuie: comenzile Play/Pause/Seek
-//! vor fi serializate natural și vor primi un `state_version` crescător.
+//! Câștigăm însă exact ce ne trebuie la redare: comenzile Play/Pauză/Seek
+//! sunt serializate natural și fiecare primește un `version` crescător
+//! (vezi `playback.rs`).
+
+mod playback;
 
 use crate::registry::Registry;
-use natrix_protocol::{DeviceId, Member, RoomPlayback, ServerMessage};
+use natrix_protocol::{ClientMessage, DeviceId, Member, QueueItem, RoomPlayback, ServerMessage};
+use playback::Waiting;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 /// Canalul prin care camera trimite mesaje unei conexiuni. Nelimitat,
@@ -66,6 +70,17 @@ pub enum RoomCmd {
     GraceExpired { device_id: DeviceId, epoch: u64 },
     /// Timer intern: camera e goală de prea mult timp.
     EmptyExpired { epoch: u64 },
+    /// O cerere de redare sau de coadă de la un membru (RequestPlay,
+    /// AddToQueue, Ready…), trimisă mai departe de conexiune.
+    Request {
+        device_id: DeviceId,
+        conn: ConnId,
+        msg: ClientMessage,
+    },
+    /// Timer intern: a expirat așteptarea „Ready" pentru starea `version`.
+    ReadyTimeout { version: u64 },
+    /// Timer intern: piesa pornită în starea `version` ar trebui să se fi terminat.
+    TrackEnd { version: u64 },
 }
 
 /// „Adresa" unei camere: capătul de trimitere al cutiei poștale.
@@ -87,6 +102,12 @@ impl RoomHandle {
 pub struct RoomTimings {
     pub reconnect_grace: Duration,
     pub empty_ttl: Duration,
+    /// Cu cât în viitor programăm comenzile de redare.
+    pub schedule_lead: Duration,
+    /// Cât așteptăm „Ready" de la membri înainte de o piesă nouă.
+    pub ready_timeout: Duration,
+    /// Originea ceasului serverului (același ca în `Pong`).
+    pub clock: Instant,
 }
 
 /// Un membru, așa cum îl ține actorul.
@@ -121,10 +142,17 @@ struct Room {
     /// Crește ori de câte ori camera devine goală (sau nu mai e goală).
     empty_epoch: u64,
     /// Ancora de redare: ce piesă, din ce poziție, de la ce moment (ceasul
-    /// serverului). `None` = nu se redă nimic. În Faza 3B comenzile
-    /// Play/Pauză/Seek o vor înlocui; deocamdată o trimitem în `RoomJoined`,
-    /// ca orice membru nou să știe de unde să pornească.
+    /// serverului). `None` = nu se redă nimic.
     playback: Option<RoomPlayback>,
+    /// Coada comună.
+    queue: Vec<QueueItem>,
+    /// Versiunea stării (coadă + redare + setări). Crește la orice schimbare;
+    /// cererile bazate pe o versiune veche sunt respinse.
+    version: u64,
+    /// „Doar host-ul controlează redarea".
+    host_only: bool,
+    /// Starea Waiting: cine a încărcat piesa curentă.
+    waiting: Option<Waiting>,
     /// Ca să-și programeze singur evenimente (timere).
     self_tx: mpsc::Sender<RoomCmd>,
     registry: Arc<Registry>,
@@ -145,6 +173,10 @@ pub fn spawn_room(
         timings,
         empty_epoch: 0,
         playback: None,
+        queue: Vec::new(),
+        version: 0,
+        host_only: false,
+        waiting: None,
         self_tx: tx.clone(),
         registry,
     };
@@ -206,6 +238,8 @@ impl Room {
                         let (member, epoch) = (m.public(), m.epoch);
                         tracing::debug!(code = %self.code, %device_id, "membru deconectat, aștept revenirea");
                         self.broadcast(ServerMessage::MemberUpdated { member }, None);
+                        // Cine s-a deconectat nu mai e așteptat să încarce piesa.
+                        self.member_gone(&device_id);
                         self.schedule(
                             self.timings.reconnect_grace,
                             RoomCmd::GraceExpired { device_id, epoch },
@@ -227,6 +261,13 @@ impl Room {
                     return false;
                 }
             }
+            RoomCmd::Request {
+                device_id,
+                conn,
+                msg,
+            } => self.request(&device_id, conn, msg),
+            RoomCmd::ReadyTimeout { version } => self.ready_timeout(version),
+            RoomCmd::TrackEnd { version } => self.track_end(version),
         }
         true
     }
@@ -279,6 +320,7 @@ impl Room {
     /// Scoate membrul `i` și anunță ceilalți membri.
     fn remove(&mut self, i: usize) {
         let removed = self.members.remove(i);
+        self.member_gone(&removed.device_id);
         tracing::debug!(code = %self.code, device_id = %removed.device_id, "membru scos");
         self.broadcast(
             ServerMessage::MemberLeft {
@@ -306,7 +348,10 @@ impl Room {
                 code: self.code.clone(),
                 members: self.members.iter().map(MemberState::public).collect(),
                 host_id: self.members[0].device_id.clone(),
+                queue: self.queue.clone(),
                 playback: self.playback.clone(),
+                host_only: self.host_only,
+                version: self.version,
             });
         }
     }

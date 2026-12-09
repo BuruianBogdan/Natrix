@@ -3,13 +3,15 @@
 
 use crate::AppState;
 use crate::settings::Settings;
-use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent};
-use natrix_protocol::{Member, RoomPlayback, ServerMessage, normalize_code};
+use natrix_audio::AudioHandle;
+use natrix_jam::{PendingReady, RoomPlayer};
+use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent, RoomRequest};
+use natrix_protocol::{Member, RoomPlayback, ServerMessage, TrackId, TrackInfo, normalize_code};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 type CmdResult<T> = Result<T, String>;
@@ -23,25 +25,43 @@ pub struct RoomView {
     pub host_id: String,
     /// Ancora de redare a camerei (`None` = nu se redă nimic).
     pub playback: Option<RoomPlayback>,
+    pub queue: Vec<natrix_protocol::QueueItem>,
+    pub host_only: bool,
+    pub version: u64,
 }
 
 /// Tot ce ține de rețea în `AppState`.
 pub struct NetState {
-    pub client: Mutex<Option<NetClient>>,
+    /// `Arc` pentru că îl folosesc și redarea comună și firul audio (`Ready`).
+    pub client: Arc<Mutex<Option<NetClient>>>,
     pub settings: Arc<Mutex<Settings>>,
     pub settings_path: PathBuf,
     pub room: Arc<Mutex<Option<RoomView>>>,
     pub channel: Arc<Mutex<Option<Channel<NetEvent>>>>,
+    /// Piesa încărcată pentru Waiting, al cărei `Prepared` îl așteptăm.
+    pub pending_ready: Arc<Mutex<Option<PendingReady>>>,
+    audio: AudioHandle,
+    db_path: PathBuf,
+    app: AppHandle,
 }
 
 impl NetState {
-    pub fn new(settings_path: PathBuf) -> Self {
+    pub fn new(
+        settings_path: PathBuf,
+        audio: AudioHandle,
+        db_path: PathBuf,
+        app: AppHandle,
+    ) -> Self {
         Self {
-            client: Mutex::new(None),
+            client: Arc::new(Mutex::new(None)),
             settings: Arc::new(Mutex::new(Settings::load(&settings_path))),
             settings_path,
             room: Arc::new(Mutex::new(None)),
             channel: Arc::new(Mutex::new(None)),
+            pending_ready: Arc::new(Mutex::new(None)),
+            audio,
+            db_path,
+            app,
         }
     }
 
@@ -60,12 +80,25 @@ impl NetState {
         // Clientul vechi (dacă există) se închide la drop.
         *self.client.lock().unwrap() = Some(client);
         *self.room.lock().unwrap() = None;
+        let player = RoomPlayer::new(
+            self.audio.clone(),
+            self.db_path.clone(),
+            Arc::clone(&self.client),
+            {
+                let app = self.app.clone();
+                Box::new(move |status| {
+                    let _ = app.emit("room://local", status);
+                })
+            },
+            Arc::clone(&self.pending_ready),
+        );
         tauri::async_runtime::spawn(forward(
             events,
             Arc::clone(&self.channel),
             Arc::clone(&self.room),
             Arc::clone(&self.settings),
             self.settings_path.clone(),
+            player,
         ));
     }
 
@@ -96,6 +129,7 @@ async fn forward(
     room: Arc<Mutex<Option<RoomView>>>,
     settings: Arc<Mutex<Settings>>,
     settings_path: PathBuf,
+    mut player: RoomPlayer,
 ) {
     while let Some(event) = events.recv().await {
         match &event {
@@ -108,10 +142,13 @@ async fn forward(
                     }
                 }
             }
-            NetEvent::Server { message } => apply(&mut room.lock().unwrap(), message),
+            NetEvent::Server { message } => {
+                apply(&mut room.lock().unwrap(), message);
+                player.on_server(message);
+            }
             NetEvent::Status { status } => {
-                if status.room.is_none() {
-                    *room.lock().unwrap() = None;
+                if status.room.is_none() && room.lock().unwrap().take().is_some() {
+                    player.leave();
                 }
             }
         }
@@ -129,12 +166,18 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
             members,
             host_id,
             playback,
+            queue,
+            host_only,
+            version,
         } => {
             *room = Some(RoomView {
                 code: code.clone(),
                 members: members.clone(),
                 host_id: host_id.clone(),
                 playback: playback.clone(),
+                queue: queue.clone(),
+                host_only: *host_only,
+                version: *version,
             })
         }
         ServerMessage::RoomLeft => *room = None,
@@ -155,6 +198,18 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
                     r.members.retain(|m| &m.device_id != device_id)
                 }
                 ServerMessage::HostChanged { host_id } => r.host_id = host_id.clone(),
+                ServerMessage::PlaybackUpdate { playback, version } => {
+                    r.playback = playback.clone();
+                    r.version = *version;
+                }
+                ServerMessage::QueueUpdate { queue, version } => {
+                    r.queue = queue.clone();
+                    r.version = *version;
+                }
+                ServerMessage::HostOnlyChanged { host_only, version } => {
+                    r.host_only = *host_only;
+                    r.version = *version;
+                }
                 _ => {}
             }
         }
@@ -250,4 +305,89 @@ pub fn get_room(state: State<'_, AppState>) -> Option<RoomView> {
 #[tauri::command]
 pub fn subscribe_room(state: State<'_, AppState>, channel: Channel<NetEvent>) {
     *state.net.channel.lock().unwrap() = Some(channel);
+}
+
+// --------------------------------------------------- redarea comună în cameră
+
+/// Trimite o cerere de redare / coadă către cameră.
+fn room_request(state: &AppState, r: RoomRequest) -> CmdResult<()> {
+    if state.net.room.lock().unwrap().is_none() {
+        return Err("nu ești într-o cameră".into());
+    }
+    state.net.with_client(|c| c.room_request(r))
+}
+
+/// Pornește un element din coadă (sau, fără ID, continuă / pornește prima piesă).
+#[tauri::command]
+pub fn room_play(state: State<'_, AppState>, queue_item_id: Option<String>) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Play(queue_item_id))
+}
+
+#[tauri::command]
+pub fn room_pause(state: State<'_, AppState>) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Pause)
+}
+
+#[tauri::command]
+pub fn room_resume(state: State<'_, AppState>) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Resume)
+}
+
+#[tauri::command]
+pub fn room_seek(state: State<'_, AppState>, position_ms: u64) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Seek(position_ms))
+}
+
+#[tauri::command]
+pub fn room_skip(state: State<'_, AppState>) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Skip)
+}
+
+/// Adaugă în coada camerei o piesă din biblioteca mea (după ID-ul ei local).
+#[tauri::command]
+pub async fn room_add(
+    state: State<'_, AppState>,
+    track_id: String,
+    play_now: bool,
+) -> CmdResult<()> {
+    let id = TrackId::from_hex(&track_id).map_err(|e| e.to_string())?;
+    let t = state
+        .library
+        .lock()
+        .unwrap()
+        .track(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or("piesa nu e în bibliotecă")?;
+    let track = TrackInfo {
+        track_id: t.track.id,
+        title: t.track.title,
+        artist: t.track.artist,
+        duration_ms: t.track.duration.as_millis() as u64,
+    };
+    room_request(&state, RoomRequest::AddToQueue { track, play_now })
+}
+
+#[tauri::command]
+pub fn room_remove(state: State<'_, AppState>, queue_item_id: String) -> CmdResult<()> {
+    room_request(&state, RoomRequest::Remove(queue_item_id))
+}
+
+#[tauri::command]
+pub fn room_move(
+    state: State<'_, AppState>,
+    queue_item_id: String,
+    to_index: usize,
+) -> CmdResult<()> {
+    room_request(
+        &state,
+        RoomRequest::Move {
+            queue_item_id,
+            to_index,
+        },
+    )
+}
+
+#[tauri::command]
+pub fn room_set_host_only(state: State<'_, AppState>, host_only: bool) -> CmdResult<()> {
+    room_request(&state, RoomRequest::SetHostOnly(host_only))
 }

@@ -64,8 +64,19 @@ pub fn run() {
             // firul audio (vezi comentariile din crates/audio/src/lib.rs).
             let (audio, events, _thread) = natrix_audio::spawn(RodioOutput::open_default);
 
+            let net = room::NetState::new(
+                data_dir.join("settings.json"),
+                audio.clone(),
+                db_path.clone(),
+                app.handle().clone(),
+            );
             let player_channel = Arc::new(Mutex::new(None));
-            forward_player_events(events, Arc::clone(&player_channel));
+            forward_player_events(
+                events,
+                Arc::clone(&player_channel),
+                Arc::clone(&net.pending_ready),
+                Arc::clone(&net.client),
+            );
 
             let state = AppState {
                 db_path,
@@ -73,7 +84,7 @@ pub fn run() {
                 audio,
                 player_channel,
                 scanning: Arc::new(AtomicBool::new(false)),
-                net: room::NetState::new(data_dir.join("settings.json")),
+                net,
             };
             // La pornire re-scanăm folderele în fundal (doar fișierele
             // noi/modificate sunt re-hash-uite, deci e rapid).
@@ -112,6 +123,15 @@ pub fn run() {
             room::get_connection_status,
             room::get_room,
             room::subscribe_room,
+            room::room_play,
+            room::room_pause,
+            room::room_resume,
+            room::room_seek,
+            room::room_skip,
+            room::room_add,
+            room::room_remove,
+            room::room_move,
+            room::room_set_host_only,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației Tauri");
@@ -123,13 +143,20 @@ pub fn run() {
 fn forward_player_events(
     events: Receiver<AudioEvent>,
     channel: Arc<Mutex<Option<Channel<AudioEvent>>>>,
+    pending_ready: Arc<Mutex<Option<natrix_jam::PendingReady>>>,
+    net: Arc<Mutex<Option<natrix_net::NetClient>>>,
 ) {
     std::thread::Builder::new()
         .name("natrix-audio-events".into())
         .spawn(move || {
             for event in events {
-                if let AudioEvent::Error { message } = &event {
-                    tracing::warn!("audio: {message}");
+                match &event {
+                    AudioEvent::Error { message } => tracing::warn!("audio: {message}"),
+                    // Piesa pentru starea Waiting e încărcată: răspundem `Ready`.
+                    AudioEvent::Prepared { track_id } => {
+                        natrix_jam::on_prepared(track_id, &pending_ready, &net)
+                    }
+                    _ => {}
                 }
                 if let Some(ch) = channel.lock().unwrap().as_ref() {
                     // Dacă fereastra s-a reîncărcat, canalul vechi nu mai
