@@ -180,9 +180,9 @@
     font-size: 0.7rem;
     padding: 0.15rem 0.5rem;
     border-radius: 999px;
-    background: #4a1f1c;
-    color: #f2a59f;
-    border: 1px solid #7a2f29;
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border: 1px solid var(--danger);
     white-space: nowrap;
   }
 </style>

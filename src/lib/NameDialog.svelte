@@ -48,7 +48,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: #050806cc;
+    background: var(--overlay);
     display: grid;
     place-items: center;
     z-index: 10;
@@ -77,7 +77,7 @@
     margin-top: 0.75rem;
   }
   .error {
-    color: #e88;
+    color: var(--danger-text);
     font-size: 0.85rem;
   }
   .actions {

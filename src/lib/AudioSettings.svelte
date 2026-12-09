@@ -154,7 +154,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: #050806cc;
+    background: var(--overlay);
     display: grid;
     place-items: center;
     z-index: 10;
@@ -186,7 +186,7 @@
     font-size: 0.78rem;
   }
   .error {
-    color: #e88;
+    color: var(--danger-text);
   }
   select {
     width: 100%;

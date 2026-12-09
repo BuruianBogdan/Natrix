@@ -197,9 +197,9 @@
     font-size: 0.7rem;
     padding: 0.1rem 0.45rem;
     border-radius: 999px;
-    background: #4a1f1c;
-    color: #f2a59f;
-    border: 1px solid #7a2f29;
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border: 1px solid var(--danger);
   }
   .loading {
     color: var(--accent);
@@ -215,9 +215,9 @@
     bottom: calc(100% + 0.5rem);
     left: 50%;
     transform: translateX(-50%);
-    background: #4a1f1c;
-    color: #ffd9d4;
-    border: 1px solid #7a2f29;
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border: 1px solid var(--danger);
     padding: 0.5rem 0.9rem;
     border-radius: 6px;
     font-size: 0.85rem;

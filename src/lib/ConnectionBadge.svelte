@@ -62,15 +62,15 @@
     border-radius: 50%;
   }
   .green {
-    background: #5fbf5f;
-    box-shadow: 0 0 6px #5fbf5f88;
+    background: var(--green-light);
+    box-shadow: 0 0 6px #4fc28a88;
   }
   .yellow {
     background: var(--accent);
     animation: pulse 1.2s ease-in-out infinite;
   }
   .red {
-    background: #d9534f;
+    background: var(--danger);
   }
   @keyframes pulse {
     50% {

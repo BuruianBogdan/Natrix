@@ -81,7 +81,7 @@ cargo fmt --all
 npm run check            # svelte-check
 cargo run -p natrix-server                                   # server pe :8080
 cargo run -p natrix-net --example cli -- Bob [COD]           # un „prieten” de test
-NATRIX_DATA_DIR=/tmp/natrix-2 ./target/debug/natrix          # a doua instanță
+NATRIX_DATA_DIR=/tmp/natrix-2 ./target/debug/Natrix          # a doua instanță
 cargo run -p natrix-audio --example play -- a.mp3 b.flac   # motorul audio fără UI
 ```
 

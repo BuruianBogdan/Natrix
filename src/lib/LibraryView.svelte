@@ -156,8 +156,9 @@
     text-align: center;
   }
   .egg {
-    opacity: 0.8;
-    margin-bottom: 0.5rem;
+    display: flex;
+    justify-content: center;
+    margin-bottom: 0.75rem;
   }
   .table {
     overflow-y: auto;

@@ -116,7 +116,7 @@ Fiecare instanță are nevoie de un folder de date separat (bibliotecă, nume, i
 ```bash
 cargo run -p natrix-server                                     # terminal 1: serverul
 npm run tauri dev                                              # terminal 2: prima fereastră
-NATRIX_DATA_DIR=/tmp/natrix-prieten ./target/debug/natrix      # terminal 3: a doua fereastră
+NATRIX_DATA_DIR=/tmp/natrix-prieten ./target/debug/Natrix      # terminal 3: a doua fereastră
 ```
 
 A doua fereastră folosește interfața servită de `npm run tauri dev`, deci pornește după prima. Un „prieten” se poate simula și direct din terminal:

@@ -94,7 +94,7 @@
     width: 300px;
     max-height: calc(100vh - 7rem);
     overflow-y: auto;
-    background: #0a0f0cf2;
+    background: #0b1517f2;
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 0.75rem 0.9rem;
@@ -129,7 +129,7 @@
     font-variant-numeric: tabular-nums;
   }
   .bad {
-    color: #f2a59f;
+    color: var(--danger-text);
   }
   .chart {
     position: relative;
@@ -153,7 +153,7 @@
     background: var(--green);
   }
   .bar.bad {
-    background: #d9534f;
+    background: var(--danger);
   }
   .zero {
     position: absolute;

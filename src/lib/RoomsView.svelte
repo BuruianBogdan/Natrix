@@ -211,10 +211,10 @@
     text-align: center;
   }
   .mark.ok {
-    color: #5fbf5f;
+    color: var(--green-light);
   }
   .mark.no {
-    color: #d9534f;
+    color: var(--danger);
   }
   .mark.wait {
     color: var(--accent);
@@ -312,12 +312,12 @@
   }
   .leave {
     background: transparent;
-    border: 1px solid #7a2f29;
-    color: #f2a59f;
+    border: 1px solid var(--danger);
+    color: var(--danger-text);
     padding: 0.45rem 0.9rem;
     border-radius: 999px;
   }
   .leave:hover {
-    background: #4a1f1c;
+    background: var(--danger-bg);
   }
 </style>

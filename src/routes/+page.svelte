@@ -99,25 +99,35 @@
 {/if}
 
 <style>
-  /* Tema „Natrix”: verde-măsliniu întunecat ca solzii șarpelui de apă,
-     cu galbenul gulerului lui drept culoare de accent. Toate culorile stau
-     în variabile CSS, folosite de toate componentele. */
+  /* Tema „Natrix”, copiată din logo: fundal verde-petrol închis (de la
+     #203d39 sus la #0d181a jos), șarpele verde-smarald, inelul și dungile
+     aurii, limba roșie. Toate culorile stau în variabile CSS, folosite de
+     toate componentele. */
   :global(:root) {
-    --bg: #0d1410;
-    --panel: #121b15;
-    --hover: #18241b;
-    --selected: #1f3024;
-    --border: #223126;
-    --text: #e6eee2;
-    --muted: #84957f;
-    --green: #6f9f55;
-    --green-dark: #3d5c30;
-    --accent: #ead04f;
+    --bg: #0d181a;
+    --bg-top: #203d39;
+    --panel: #122222;
+    --hover: #18302b;
+    --selected: #1f3532;
+    --border: #284a44;
+    --border-strong: #335c56;
+    --text: #e4efe9;
+    --muted: #85a39a;
+    --green: #30a070;
+    --green-light: #4fc28a;
+    --green-dark: #207858;
+    --accent: #c0a060;
+    --accent-light: #d8bd7c;
+    --danger: #c8434c;
+    --danger-bg: #3a1a1d;
+    --danger-text: #f0a7ac;
+    --overlay: #081011cc;
     color-scheme: dark;
   }
   :global(body) {
     margin: 0;
-    background: var(--bg);
+    /* Gradientul din logo: mai luminos sus-stânga, mai închis jos-dreapta. */
+    background: radial-gradient(120% 90% at 0% 0%, var(--bg-top) 0%, var(--bg) 60%) fixed;
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     overflow: hidden;
@@ -137,7 +147,7 @@
   }
   :global(button.primary) {
     background: var(--accent);
-    color: #1a1a1a;
+    color: var(--bg);
     font-weight: 600;
     padding: 0.5rem 0.9rem;
     border-radius: 999px;
@@ -284,9 +294,9 @@
     top: 1rem;
     left: 50%;
     transform: translateX(-50%);
-    background: #4a1f1c;
-    color: #ffd9d4;
-    border: 1px solid #7a2f29;
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border: 1px solid var(--danger);
     padding: 0.55rem 1rem;
     border-radius: 8px;
     font-size: 0.85rem;
