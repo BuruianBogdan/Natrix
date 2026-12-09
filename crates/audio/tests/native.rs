@@ -289,3 +289,73 @@ fn clicul_de_calibrare_se_aude_la_momentul_cerut_chiar_in_pauza() {
         "clic auzit la {heard_ms:.1} ms"
     );
 }
+
+#[test]
+fn actorul_cu_motorul_nou_corecteaza_o_placa_prea_rapida() {
+    use natrix_audio::{AudioEvent, Command, DriftConfig, QueueItem, Scheduled, spawn};
+    use natrix_core::TrackId;
+
+    let f = Files::new();
+    let p = f.wav("lung.wav", RATE, 20.0, sine(RATE, 330.0));
+    // Placa de sunet consumă cu 0,3% mai repede decât timpul real (plăcile
+    // reale diferă cu ~0,005%; aici exagerăm ca testul să fie scurt).
+    // Fără corecție, playerul ar fugi înainte cu 3 ms pe secundă. Pragul de
+    // pornire e coborât la 6 ms doar aici, ca să vedem corecția în 9 s.
+    let (h, rx, _t) = spawn(move || NativeOutput::open(fake(None, 1.003)));
+    h.send(Command::SetDriftConfig(DriftConfig {
+        dead_zone_ms: 6.0,
+        settle_ms: 2.0,
+        ..DriftConfig::default()
+    }));
+    h.send(Command::Schedule(Scheduled {
+        item: QueueItem {
+            id: TrackId::from_content(b"lung"),
+            path: p,
+        },
+        position_ms: 0,
+        at: Instant::now() + Duration::from_millis(100),
+        paused: false,
+    }));
+    let mut reports = vec![];
+    let end = Instant::now() + Duration::from_secs(9);
+    while Instant::now() < end {
+        if let Ok(AudioEvent::Sync(r)) = rx.recv_timeout(Duration::from_millis(100)) {
+            reports.push(r);
+        }
+    }
+    assert!(reports.len() > 10);
+    assert!(
+        reports.iter().any(|r| r.rate < 1.0),
+        "a încetinit ca să compenseze placa prea rapidă"
+    );
+    // Converge: după prima corecție, drift-ul revine aproape de zero...
+    let first_fix = reports.iter().position(|r| r.rate < 1.0).unwrap();
+    let after: Vec<f64> = reports[first_fix..]
+        .iter()
+        .map(|r| r.drift_ms.abs())
+        .collect();
+    let best = after.iter().cloned().fold(f64::MAX, f64::min);
+    let worst = reports.iter().map(|r| r.drift_ms.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "drift: max {worst:.1} ms, minim după corecție {best:.1} ms; viteze: {:?}",
+        reports
+            .iter()
+            .map(|r| (r.rate * 1000.0).round() / 1000.0)
+            .collect::<Vec<_>>()
+    );
+    // (Controlerul e proporțional: la 0,3% abatere, echilibrul e la
+    // 0,003 × 2000 ms = 6 ms; la 50 ppm reali ar fi 0,1 ms.)
+    assert!(
+        best < 8.0,
+        "corecția aduce drift-ul înapoi: minim {best:.1} ms"
+    );
+    // ...și nu scapă niciodată de sub control.
+    assert!(worst < 15.0, "drift maxim {worst:.1} ms");
+    assert!(reports.iter().all(|r| !r.seeked), "fără seek-uri");
+    assert!(
+        reports
+            .iter()
+            .all(|r| (r.output_latency_ms - 20.0).abs() < 0.5),
+        "latența raportată de dispozitiv apare în raport"
+    );
+}
