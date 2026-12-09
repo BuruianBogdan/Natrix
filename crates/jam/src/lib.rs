@@ -20,7 +20,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter};
+
+/// Cine primește `LocalStatus` (în aplicație: un eveniment Tauri către UI).
+pub type StatusSink = Box<dyn Fn(LocalStatus) + Send>;
 
 /// O piesă încărcată pentru Waiting, al cărei `Prepared` îl așteptăm ca să
 /// răspundem `Ready`.
@@ -31,8 +33,8 @@ pub struct PendingReady {
     pub queue_item_id: String,
 }
 
-/// Ce trimitem UI-ului despre redarea locală în cameră (eveniment
-/// `room://local`, rar: doar când se schimbă ceva).
+/// Ce trimitem UI-ului despre redarea locală în cameră (în aplicație:
+/// evenimentul `room://local`, rar: doar când se schimbă ceva).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LocalStatus {
     /// Elementele din coadă pe care nu le am în bibliotecă.
@@ -47,8 +49,8 @@ pub struct RoomPlayer {
     db_path: PathBuf,
     library: Option<Library>,
     net: Arc<Mutex<Option<NetClient>>>,
-    app: AppHandle,
-    /// Împărțit cu firul care primește evenimentele audio (vezi `lib.rs`).
+    on_status: StatusSink,
+    /// Împărțit cu firul care primește evenimentele audio (vezi `on_prepared`).
     pub pending_ready: Arc<Mutex<Option<PendingReady>>>,
     queue: Vec<QueueItem>,
     playback: Option<RoomPlayback>,
@@ -64,7 +66,7 @@ impl RoomPlayer {
         audio: AudioHandle,
         db_path: PathBuf,
         net: Arc<Mutex<Option<NetClient>>>,
-        app: AppHandle,
+        on_status: StatusSink,
         pending_ready: Arc<Mutex<Option<PendingReady>>>,
     ) -> Self {
         Self {
@@ -72,7 +74,7 @@ impl RoomPlayer {
             db_path,
             library: None,
             net,
-            app,
+            on_status,
             pending_ready,
             queue: Vec::new(),
             playback: None,
@@ -257,7 +259,7 @@ impl RoomPlayer {
                 .collect(),
         };
         if self.last_status.as_ref() != Some(&status) {
-            let _ = self.app.emit("room://local", status.clone());
+            (self.on_status)(status.clone());
             self.last_status = Some(status);
         }
     }

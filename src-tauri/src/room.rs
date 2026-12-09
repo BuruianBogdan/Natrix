@@ -2,16 +2,16 @@
 //! comenzile pentru camere și transmiterea evenimentelor prin `Channel`.
 
 use crate::AppState;
-use crate::room_player::{PendingReady, RoomPlayer};
 use crate::settings::Settings;
 use natrix_audio::AudioHandle;
+use natrix_jam::{PendingReady, RoomPlayer};
 use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent, RoomRequest};
 use natrix_protocol::{Member, RoomPlayback, ServerMessage, TrackId, TrackInfo, normalize_code};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 type CmdResult<T> = Result<T, String>;
@@ -84,7 +84,12 @@ impl NetState {
             self.audio.clone(),
             self.db_path.clone(),
             Arc::clone(&self.client),
-            self.app.clone(),
+            {
+                let app = self.app.clone();
+                Box::new(move |status| {
+                    let _ = app.emit("room://local", status);
+                })
+            },
             Arc::clone(&self.pending_ready),
         );
         tauri::async_runtime::spawn(forward(

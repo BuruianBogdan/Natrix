@@ -6,7 +6,6 @@
 
 mod commands;
 mod room;
-mod room_player;
 mod settings;
 
 use natrix_audio::{AudioEvent, AudioHandle, RodioOutput};
@@ -144,7 +143,7 @@ pub fn run() {
 fn forward_player_events(
     events: Receiver<AudioEvent>,
     channel: Arc<Mutex<Option<Channel<AudioEvent>>>>,
-    pending_ready: Arc<Mutex<Option<room_player::PendingReady>>>,
+    pending_ready: Arc<Mutex<Option<natrix_jam::PendingReady>>>,
     net: Arc<Mutex<Option<natrix_net::NetClient>>>,
 ) {
     std::thread::Builder::new()
@@ -155,7 +154,7 @@ fn forward_player_events(
                     AudioEvent::Error { message } => tracing::warn!("audio: {message}"),
                     // Piesa pentru starea Waiting e încărcată: răspundem `Ready`.
                     AudioEvent::Prepared { track_id } => {
-                        room_player::on_prepared(track_id, &pending_ready, &net)
+                        natrix_jam::on_prepared(track_id, &pending_ready, &net)
                     }
                     _ => {}
                 }

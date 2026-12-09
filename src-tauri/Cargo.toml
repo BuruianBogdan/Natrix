@@ -29,3 +29,4 @@ tracing-subscriber = { workspace = true }
 natrix-net = { workspace = true }
 natrix-protocol = { workspace = true }
 tokio = { workspace = true }
+natrix-jam = { workspace = true }
