@@ -12,7 +12,9 @@ pub struct RodioOutput {
     // Ordinea câmpurilor contează la `drop`: player-ul se distruge înaintea
     // dispozitivului. Dacă `device` dispare, sunetul se oprește.
     player: Player,
-    _device: MixerDeviceSink,
+    device: MixerDeviceSink,
+    /// Volumul curent; îl reaplicăm pe fiecare `Player` nou.
+    volume: f32,
 }
 
 impl RodioOutput {
@@ -25,7 +27,8 @@ impl RodioOutput {
         let player = Player::connect_new(device.mixer());
         Ok(Self {
             player,
-            _device: device,
+            device,
+            volume: 1.0,
         })
     }
 }
@@ -38,10 +41,16 @@ impl Output for RodioOutput {
             rodio::Decoder::try_from(file).map_err(|e| format!("nu pot decoda fișierul: {e}"))?;
         let duration = decoder.total_duration();
 
-        // `clear` scoate piesa veche și pune pauză; `play` repornește.
-        self.player.clear();
-        self.player.append(decoder);
-        self.player.play();
+        // Un `Player` nou pentru fiecare piesă. De ce nu `clear()` + `append()`
+        // pe cel vechi? rodio actualizează poziția doar din interiorul sursei
+        // care se redă (la 5 ms), așa că imediat după o piesă nouă `get_pos()`
+        // ar întoarce încă poziția celei vechi. În plus, `clear()` blochează
+        // firul audio până se golește coada. Player-ul vechi se oprește
+        // singur când e distrus (drop) la atribuirea de mai jos.
+        let player = Player::connect_new(self.device.mixer());
+        player.set_volume(self.volume);
+        player.append(decoder);
+        self.player = player;
         Ok(duration)
     }
 
@@ -54,7 +63,7 @@ impl Output for RodioOutput {
     }
 
     fn stop(&mut self) {
-        self.player.clear();
+        self.player.stop();
     }
 
     fn seek(&mut self, position: Duration) -> Result<(), String> {
@@ -64,7 +73,8 @@ impl Output for RodioOutput {
     }
 
     fn set_volume(&mut self, volume: f32) {
-        self.player.set_volume(volume.clamp(0.0, 1.0));
+        self.volume = volume.clamp(0.0, 1.0);
+        self.player.set_volume(self.volume);
     }
 
     fn position(&self) -> Duration {

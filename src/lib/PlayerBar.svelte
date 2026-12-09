@@ -1,8 +1,9 @@
 <script lang="ts">
   // Bara de player de jos: copertă, titlu, controale, progres, volum.
-  import { formatTime } from "./api";
+  import { api, formatTime } from "./api";
   import { player } from "./player.svelte";
-  import { api } from "./api";
+  import Logo from "./Logo.svelte";
+  import SnakeProgress from "./SnakeProgress.svelte";
 
   // În timp ce utilizatorul trage de bara de progres, nu o actualizăm din Rust.
   let dragging = $state(false);
@@ -17,7 +18,7 @@
       {#if player.coverUrl}
         <img src={player.coverUrl} alt="Copertă" />
       {:else}
-        <span>♪</span>
+        <Logo size={34} />
       {/if}
     </div>
     <div class="meta">
@@ -36,20 +37,17 @@
     </div>
     <div class="progress">
       <span class="time">{formatTime(shown)}</span>
-      <input
-        type="range"
-        min="0"
-        max={player.duration || 1}
-        step="100"
+      <SnakeProgress
         value={shown}
+        max={player.duration}
         disabled={idle}
-        oninput={(e) => {
+        oninput={(v) => {
           dragging = true;
-          dragValue = Number(e.currentTarget.value);
+          dragValue = v;
         }}
-        onchange={(e) => {
+        onchange={(v) => {
           dragging = false;
-          player.seek(Number(e.currentTarget.value));
+          player.seek(v);
         }}
       />
       <span class="time">{formatTime(player.duration)}</span>
@@ -148,9 +146,6 @@
     gap: 0.6rem;
     width: 100%;
   }
-  .progress input {
-    flex: 1;
-  }
   .time {
     font-size: 0.75rem;
     color: var(--muted);
@@ -172,8 +167,9 @@
     bottom: calc(100% + 0.5rem);
     left: 50%;
     transform: translateX(-50%);
-    background: #5c1f24;
-    color: #ffd7d9;
+    background: #4a1f1c;
+    color: #ffd9d4;
+    border: 1px solid #7a2f29;
     padding: 0.5rem 0.9rem;
     border-radius: 6px;
     font-size: 0.85rem;

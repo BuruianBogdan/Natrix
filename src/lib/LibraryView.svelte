@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import { api, formatTime, type LibraryTrack, type ScanReport } from "./api";
   import { player } from "./player.svelte";
+  import Logo from "./Logo.svelte";
 
   let tracks = $state<LibraryTrack[]>([]);
   let query = $state("");
@@ -68,7 +69,8 @@
       {#if query}
         <p>Nicio piesă pentru „{query}”.</p>
       {:else}
-        <p>Biblioteca e goală.</p>
+        <div class="egg"><Logo size={88} /></div>
+        <p>Cuibul e gol.</p>
         <p class="muted">Apasă „Adaugă folder” și alege un folder cu muzică (mp3, flac, ogg, wav, m4a).</p>
       {/if}
     </div>
@@ -88,7 +90,17 @@
           onclick={() => (selected = t.path)}
           ondblclick={() => player.play(t, tracks)}
         >
-          <span class="muted">{player.current?.id === t.id ? "♪" : i + 1}</span>
+          <span class="muted">
+            {#if player.current?.id === t.id}
+              <!-- indicator „se redă”: un mic șarpe care se unduiește -->
+              <svg class="slither" class:moving={player.isPlaying} viewBox="0 0 24 12" width="22" height="11">
+                <path d="M1 6 Q4 1 7 6 T13 6 T19 6" />
+                <circle cx="21" cy="6" r="2.2" />
+              </svg>
+            {:else}
+              {i + 1}
+            {/if}
+          </span>
           <span class="title">{t.title}</span>
           <span class="muted">{t.artist ?? "—"}</span>
           <span class="muted">{t.album ?? "—"}</span>
@@ -128,6 +140,10 @@
   .empty {
     margin: auto;
     text-align: center;
+  }
+  .egg {
+    opacity: 0.8;
+    margin-bottom: 0.5rem;
   }
   .table {
     overflow-y: auto;
@@ -171,5 +187,23 @@
   }
   .right {
     text-align: right;
+  }
+  .slither path {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-dasharray: 4 2;
+  }
+  .slither circle {
+    fill: var(--accent);
+  }
+  .slither.moving path {
+    animation: slither 0.6s linear infinite;
+  }
+  @keyframes slither {
+    to {
+      stroke-dashoffset: -6;
+    }
   }
 </style>
