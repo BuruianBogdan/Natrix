@@ -31,7 +31,8 @@
 mod actor;
 mod rodio_output;
 
-pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, spawn};
+pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, SyncReport, spawn};
+pub use natrix_sync::DriftConfig;
 pub use rodio_output::RodioOutput;
 
 use natrix_core::TrackId;
@@ -84,8 +85,14 @@ pub trait Output {
     fn seek(&mut self, position: Duration) -> Result<(), String>;
     /// Volum liniar, 0.0 = mut, 1.0 = original.
     fn set_volume(&mut self, volume: f32);
-    /// Poziția curentă în piesă.
+    /// Poziția curentă ÎN FIȘIER (nu timpul scurs), măsurată pe cât a
+    /// consumat efectiv placa de sunet.
     fn position(&self) -> Duration;
+    /// Viteza de redare (1.0 = normal). Folosită de corecția de drift.
+    /// Implicit nu face nimic (ieșirile care n-o suportă ignoră corecția fină).
+    fn set_speed(&mut self, _rate: f64) {}
+    /// Un „clic" scurt de metronom peste `delay` (asistentul de calibrare).
+    fn play_click(&mut self, _delay: Duration) {}
     /// `true` când piesa încărcată s-a terminat.
     fn is_finished(&self) -> bool;
 }
