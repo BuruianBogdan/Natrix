@@ -28,6 +28,12 @@ impl TrackId {
         Self(*blake3::hash(bytes).as_bytes())
     }
 
+    /// Construiește ID-ul dintr-un hash deja calculat (de ex. hash pe audio
+    /// decodat, calculat în `canario-library`).
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// Octeții bruți ai hash-ului.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
