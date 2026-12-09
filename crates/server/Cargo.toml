@@ -1,12 +1,24 @@
 [package]
 name = "natrix-server"
-description = "Serverul de sincronizare Natrix (axum/tokio). Implementat în Faza 2."
+description = "Serverul Natrix: camere, coduri de invitație, WebSocket (axum/tokio). Fără Tauri."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
 [dependencies]
+natrix-protocol = { workspace = true }
+axum = { workspace = true }
+sqlx = { workspace = true }
 tokio = { workspace = true }
+futures-util = { workspace = true }
+rand = { workspace = true }
+blake3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { workspace = true }
+natrix-net = { workspace = true }

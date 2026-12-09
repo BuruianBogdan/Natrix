@@ -1,0 +1,16 @@
+[package]
+name = "natrix-net"
+description = "Clientul de rețea Natrix: WebSocket, reconectare, ping. Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+natrix-protocol = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+rand = { workspace = true }

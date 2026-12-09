@@ -28,7 +28,7 @@ mod tests {
 
     #[test]
     fn alfabetul_nu_are_caractere_ambigue() {
-        for c in [b'0', b'O', b'1', b'I'] {
+        for c in *b"0O1I" {
             assert!(
                 !CODE_ALPHABET.contains(&c),
                 "{} n-ar trebui să existe",
