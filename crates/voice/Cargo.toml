@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 natrix-audio = { workspace = true }
-natrix-net = { workspace = true }
 natrix-protocol = { workspace = true }
 cpal = { workspace = true }
 rubato = { workspace = true }
@@ -22,5 +21,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+natrix-net = { workspace = true }
 natrix-server = { path = "../server" }
 axum = { workspace = true }
