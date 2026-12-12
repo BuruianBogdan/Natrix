@@ -450,7 +450,9 @@ async fn retea_cu_pierderi_si_jitter_vocea_ramane_continua() {
     let rec = bob.heard.lock().unwrap().clone();
     // Câte bucăți de 10 ms au rămas fără sunet.
     let chunks: Vec<f32> = rec
-        .chunks_exact(960)
+        .as_chunks::<960>()
+        .0
+        .iter()
         .map(|c| c.iter().fold(0.0f32, |m, x| m.max(x.abs())))
         .collect();
     let silent = chunks.iter().filter(|&&p| p < 0.02).count();

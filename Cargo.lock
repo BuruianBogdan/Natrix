@@ -2758,6 +2758,7 @@ dependencies = [
  "natrix-net",
  "natrix-protocol",
  "natrix-sync",
+ "natrix-voice",
  "serde",
  "serde_json",
  "tauri",
@@ -2908,6 +2909,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

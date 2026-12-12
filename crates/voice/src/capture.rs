@@ -31,6 +31,20 @@ pub enum InputChoice {
     Fake(FakeMic),
 }
 
+/// O „voce" sintetică: silabe pe 150 Hz cu armonice, fraze de ~2,4 s și pauze
+/// de ~1,6 s, ca într-o conversație. Pentru măsurători fără microfon real.
+pub fn fake_speech() -> FakeMic {
+    Arc::new(|n| {
+        let i = n % 192_000; // ciclu de 4 s
+        if i >= 115_200 {
+            return 0.0;
+        }
+        let w = |f: f32| (i as f32 / VOICE_RATE as f32 * f * std::f32::consts::TAU).sin();
+        let voice = w(150.0) + 0.6 * w(300.0) + 0.4 * w(750.0) + 0.2 * w(1_500.0);
+        voice * 0.08 * (0.6 + 0.4 * w(4.0))
+    })
+}
+
 /// Numele microfoanelor (pentru lista din setări).
 pub fn input_devices() -> Vec<String> {
     cpal::default_host()
@@ -42,14 +56,20 @@ pub fn input_devices() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Anunță că microfonul nu merge (`Some(motiv)`) sau merge din nou (`None`).
+pub type OnMicError = Box<dyn FnMut(Option<String>) + Send>;
+
+/// Primește fiecare pachet gata de trimis.
+pub type OnPacket = Box<dyn FnMut(&[u8]) + Send>;
+
 /// Ce face firul de captură cu rezultatele.
 pub struct CaptureSink {
     /// Un pachet gata de trimis.
-    pub packet: Box<dyn FnMut(&[u8]) + Send>,
+    pub packet: OnPacket,
     /// A început / s-a terminat o frază.
     pub speaking: Box<dyn FnMut(bool) + Send>,
     /// Microfonul nu merge (`Some(motiv)`) sau merge din nou (`None`).
-    pub error: Box<dyn FnMut(Option<String>) + Send>,
+    pub error: OnMicError,
 }
 
 /// Captura pornită. La drop se oprește (firul se termină în cel mult ~20 ms).

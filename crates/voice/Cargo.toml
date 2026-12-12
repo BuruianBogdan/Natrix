@@ -24,3 +24,4 @@ tracing = { workspace = true }
 natrix-net = { workspace = true }
 natrix-server = { path = "../server" }
 axum = { workspace = true }
+tracing-subscriber = { workspace = true }
