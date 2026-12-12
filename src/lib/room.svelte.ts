@@ -46,6 +46,11 @@ class RoomStore {
     return this.local.missing.includes(queueItemId);
   }
 
+  /** Starea de voce a unui membru (`undefined` = nu e în voce). */
+  voiceOf(deviceId: string) {
+    return this.room?.voice.find((v) => v.device_id === deviceId);
+  }
+
   /** ID-ul meu public (după ce serverul ne-a identificat). */
   get myId() {
     return this.status?.device_id ?? null;
@@ -127,6 +132,7 @@ class RoomStore {
           queue: m.queue,
           host_only: m.host_only,
           version: m.version,
+          voice: m.voice,
         };
         this.readiness = null;
         break;
@@ -165,6 +171,22 @@ class RoomStore {
       case "MemberLeft":
         if (r) r.members = r.members.filter((x) => x.device_id !== m.device_id);
         break;
+      case "VoiceJoined":
+        if (r) r.voice = [...r.voice.filter((v) => v.device_id !== m.member.device_id), m.member];
+        break;
+      case "VoiceLeft":
+        if (r) r.voice = r.voice.filter((v) => v.device_id !== m.device_id);
+        break;
+      case "SpeakingChanged": {
+        const v = this.voiceOf(m.device_id);
+        if (v) v.speaking = m.speaking;
+        break;
+      }
+      case "MuteChanged": {
+        const v = this.voiceOf(m.device_id);
+        if (v) v.muted = m.muted;
+        break;
+      }
       case "HostChanged":
         if (r) r.host_id = m.host_id;
         break;

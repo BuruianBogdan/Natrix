@@ -5,6 +5,7 @@
   import RoomQueue from "./RoomQueue.svelte";
   import { netApi, normalizeCode } from "./net";
   import { rooms } from "./room.svelte";
+  import VoicePanel from "./VoicePanel.svelte";
 
   let codeInput = $state("");
   let copied = $state(false);
@@ -52,18 +53,24 @@
         <span class="muted small">Trimite-l prietenilor ca să intre în cameră.</span>
       </div>
 
+      <VoicePanel />
+
       <div class="members">
         <h3>Membri <span class="muted">· {rooms.room.members.length}</span></h3>
         <ul>
           {#each rooms.room.members as m (m.device_id)}
+            {@const v = rooms.voiceOf(m.device_id)}
             <li class:offline={!m.connected}>
-              <span class="avatar">{m.name.slice(0, 1).toUpperCase()}</span>
+              <span class="avatar" class:speaking={v?.speaking && !v.muted}>{m.name.slice(0, 1).toUpperCase()}</span>
               <span class="name">
                 {m.name}
                 {#if m.device_id === rooms.myId}<span class="muted">(tu)</span>{/if}
               </span>
               {#if m.device_id === rooms.room.host_id}
                 <span class="crown" title="Host">👑</span>
+              {/if}
+              {#if v}
+                <span class="muted small">{v.muted ? "pe mut" : v.speaking ? "vorbește" : "în voce"}</span>
               {/if}
               {#if !m.connected}
                 <span class="muted small">se reconectează…</span>
@@ -303,6 +310,9 @@
     color: var(--text);
     font-weight: 700;
     font-size: 0.9rem;
+  }
+  .avatar.speaking {
+    box-shadow: 0 0 0 3px var(--green-light);
   }
   .name {
     flex: 1;
