@@ -95,6 +95,16 @@ pub struct JitterStats {
     pub skipped: u64,
 }
 
+impl JitterStats {
+    pub fn add(&mut self, other: Self) {
+        self.received += other.received;
+        self.late += other.late;
+        self.recovered += other.recovered;
+        self.concealed += other.concealed;
+        self.skipped += other.skipped;
+    }
+}
+
 struct Packet {
     ts: i64,
     payload: Vec<u8>,

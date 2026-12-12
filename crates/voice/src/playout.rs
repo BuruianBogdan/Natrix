@@ -26,7 +26,7 @@ const MAX_SPEAKERS: usize = 32;
 /// Ce vede interfața / măsurătorile despre recepție.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayoutStats {
-    /// Suma peste toți vorbitorii cunoscuți.
+    /// Suma peste toți vorbitorii, de la intrarea în voce.
     pub jitter: JitterStats,
     /// Cea mai mare rezervă țintă curentă (ms); 0 = nimeni.
     pub buffer_ms: f64,
@@ -59,6 +59,8 @@ struct Player {
     speakers: HashMap<u16, Speaker>,
     origin: Instant,
     stats: Arc<Mutex<PlayoutStats>>,
+    /// Cifrele vorbitorilor uitați, ca totalurile să nu scadă.
+    past: JitterStats,
     /// Buffere refolosite.
     mix: [f32; VOICE_FRAME],
     out: Vec<f32>,
@@ -73,6 +75,7 @@ impl Player {
             speakers: HashMap::new(),
             origin: Instant::now(),
             stats,
+            past: JitterStats::default(),
             mix: [0.0; VOICE_FRAME],
             out: Vec::new(),
         }
@@ -109,8 +112,14 @@ impl Player {
             return;
         };
         if !self.speakers.contains_key(&p.speaker) {
-            self.speakers
-                .retain(|_, s| s.last_packet.elapsed() < FORGET_AFTER);
+            let past = &mut self.past;
+            self.speakers.retain(|_, s| {
+                let keep = s.last_packet.elapsed() < FORGET_AFTER;
+                if !keep {
+                    past.add(s.jitter.stats());
+                }
+                keep
+            });
             if self.speakers.len() >= MAX_SPEAKERS {
                 return;
             }
@@ -210,14 +219,12 @@ impl Player {
     }
 
     fn report(&self) {
-        let mut total = PlayoutStats::default();
+        let mut total = PlayoutStats {
+            jitter: self.past,
+            buffer_ms: 0.0,
+        };
         for s in self.speakers.values() {
-            let j = s.jitter.stats();
-            total.jitter.received += j.received;
-            total.jitter.late += j.late;
-            total.jitter.recovered += j.recovered;
-            total.jitter.concealed += j.concealed;
-            total.jitter.skipped += j.skipped;
+            total.jitter.add(s.jitter.stats());
             total.buffer_ms = total.buffer_ms.max(s.jitter.target_ms());
         }
         *self.stats.lock().unwrap() = total;
