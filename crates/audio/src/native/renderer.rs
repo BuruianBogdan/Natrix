@@ -26,7 +26,7 @@
 //! 1. ia un cadru din ring-ul de muzică (sau îl aruncă, după un seek);
 //! 2. aplică volumul, cu RAMPĂ (fără pocnituri la pauză/play/seek);
 //! 3. adună a doua intrare a mixerului (`aux`: clicurile de calibrare; în
-//!    Faza 5, vocea);
+//!    Faza 5, vocea); fiecare are ring-ul ei, pentru că vin de pe fire diferite;
 //! 4. numără cadrele redate: contorul e sursa de adevăr pentru poziție.
 
 use rtrb::Consumer;
@@ -95,6 +95,10 @@ impl Shared {
 pub struct Renderer {
     music: Consumer<f32>,
     aux: Consumer<f32>,
+    /// Tot pe a doua intrare a mixerului: vocile celorlalți, deja mixate.
+    /// Ring separat de `aux` fiindcă îl scrie alt fir (un ring lock-free are
+    /// un singur producător).
+    voice: Consumer<f32>,
     shared: Arc<Shared>,
     /// Volumul aplicat acum (urcă/coboară spre țintă cu `step` pe cadru).
     gain: f32,
@@ -102,11 +106,17 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(music: Consumer<f32>, aux: Consumer<f32>, shared: Arc<Shared>) -> Self {
+    pub fn new(
+        music: Consumer<f32>,
+        aux: Consumer<f32>,
+        voice: Consumer<f32>,
+        shared: Arc<Shared>,
+    ) -> Self {
         let ramp_frames = (RAMP.as_secs_f64() * shared.device_rate as f64).max(1.0);
         Self {
             music,
             aux,
+            voice,
             shared,
             gain: 0.0,
             step: (1.0 / ramp_frames) as f32,
@@ -190,13 +200,23 @@ impl Renderer {
         }
     }
 
-    /// A doua intrare a mixerului (fără volum de muzică, fără pauză).
+    /// A doua intrare a mixerului (fără volum de muzică, fără pauză):
+    /// clicurile de calibrare + vocile.
+    #[inline]
     fn next_aux(&mut self) -> (f32, f32) {
-        if self.aux.slots() >= 2 {
-            (self.aux.pop().unwrap_or(0.0), self.aux.pop().unwrap_or(0.0))
-        } else {
-            (0.0, 0.0)
-        }
+        let (al, ar) = pop_frame(&mut self.aux);
+        let (vl, vr) = pop_frame(&mut self.voice);
+        (al + vl, ar + vr)
+    }
+}
+
+/// Un cadru stereo din ring, sau liniște dacă e gol.
+#[inline]
+fn pop_frame(ring: &mut Consumer<f32>) -> (f32, f32) {
+    if ring.slots() >= 2 {
+        (ring.pop().unwrap_or(0.0), ring.pop().unwrap_or(0.0))
+    } else {
+        (0.0, 0.0)
     }
 }
 
@@ -225,6 +245,7 @@ mod tests {
     struct Rig {
         music: rtrb::Producer<f32>,
         aux: rtrb::Producer<f32>,
+        voice: rtrb::Producer<f32>,
         shared: Arc<Shared>,
         r: Renderer,
     }
@@ -233,10 +254,12 @@ mod tests {
         let (music, mc) = RingBuffer::new(48_000 * 2);
         let (aux, ac) = RingBuffer::new(4_800 * 2);
         let shared = Arc::new(Shared::new(RATE));
-        let r = Renderer::new(mc, ac, shared.clone());
+        let (voice, vc) = RingBuffer::new(4_800 * 2);
+        let r = Renderer::new(mc, ac, vc, shared.clone());
         Rig {
             music,
             aux,
+            voice,
             shared,
             r,
         }
@@ -361,6 +384,33 @@ mod tests {
         let out = render(&mut rig, 600);
         assert!((out[0] - (0.5 * 0.99 + 0.2)).abs() < 0.02, "{}", out[0]);
         assert!((out[1198] - 0.25).abs() < 1e-6, "volum 0.5 × muzică 0.5");
+    }
+
+    #[test]
+    fn vocea_se_aduna_peste_muzica_si_se_aude_si_in_pauza() {
+        let mut rig = rig();
+        feed(&mut rig, 2_000, 0.5);
+        for _ in 0..10 {
+            rig.voice.push(0.2).unwrap();
+            rig.voice.push(0.2).unwrap();
+        }
+        let out = render(&mut rig, 20);
+        assert!((out[0] - 0.2).abs() < 1e-6, "vocea se aude și fără muzică");
+        assert_eq!(out[20], 0.0);
+
+        rig.shared.paused.store(false, Ordering::Relaxed);
+        render(&mut rig, 300);
+        for _ in 0..4 {
+            rig.voice.push(0.2).unwrap();
+            rig.aux.push(0.1).unwrap();
+        }
+        let out = render(&mut rig, 10);
+        assert!(
+            (out[0] - 0.8).abs() < 1e-6,
+            "muzică + voce + clic: {}",
+            out[0]
+        );
+        assert!((out[10] - 0.5).abs() < 1e-6, "apoi doar muzica");
     }
 
     #[test]

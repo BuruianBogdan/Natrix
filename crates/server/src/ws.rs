@@ -242,7 +242,7 @@ async fn handle_message(
             }
             None => send(&client.tx, ErrorCode::NotInRoom, "nu ești în nicio cameră"),
         },
-        // Cererile de redare și de coadă merg la actorul camerei, care le
+        // Cererile de redare, de coadă și de voce merg la actorul camerei, care le
         // validează și le aplică în ordine (vezi room/playback.rs).
         msg @ (ClientMessage::RequestPlay { .. }
         | ClientMessage::RequestPause { .. }
@@ -253,7 +253,11 @@ async fn handle_message(
         | ClientMessage::RemoveFromQueue { .. }
         | ClientMessage::MoveInQueue { .. }
         | ClientMessage::SetHostOnly { .. }
-        | ClientMessage::Ready { .. }) => match &client.room {
+        | ClientMessage::Ready { .. }
+        | ClientMessage::VoiceJoin
+        | ClientMessage::VoiceLeave
+        | ClientMessage::SpeakingChanged { .. }
+        | ClientMessage::MuteChanged { .. }) => match &client.room {
             Some(room) => {
                 room.send(RoomCmd::Request {
                     device_id: client.device_id.clone(),

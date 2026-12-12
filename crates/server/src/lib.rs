@@ -2,6 +2,7 @@
 //!
 //! - `GET /ws`: conexiunea WebSocket a aplicației (vezi `ws.rs`).
 //! - `GET /health`: stare simplă, pentru monitorizare.
+//! - UDP `NATRIX_VOICE_PORT`: releul de voce (QUIC, vezi `voice.rs`).
 //!
 //! Partea de server e o bibliotecă (`lib.rs`) plus un `main.rs` mic, ca
 //! testele de integrare să poată porni serverul pe un port aleator.
@@ -11,6 +12,7 @@ mod config;
 mod db;
 mod registry;
 mod room;
+mod voice;
 mod ws;
 
 pub use code::generate_code;
@@ -22,6 +24,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use registry::Registry;
 use room::RoomTimings;
+use std::error::Error;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::net::TcpListener;
@@ -36,7 +39,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn new(config: &Config) -> Result<Self, sqlx::Error> {
+    pub async fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let db = db::Db::open(&config.database_url).await?;
         let started = Instant::now();
         let timings = RoomTimings {
@@ -46,8 +49,12 @@ impl AppState {
             ready_timeout: config.ready_timeout,
             clock: started,
         };
+        let voice = config
+            .voice_addr
+            .map(voice::VoiceRelay::start)
+            .transpose()?;
         Ok(Self {
-            registry: Registry::new(db.clone(), timings),
+            registry: Registry::new(db.clone(), timings, voice),
             db,
             started,
         })
@@ -57,6 +64,11 @@ impl AppState {
     /// aceeași ca în `Pong` și în ancorele de redare.
     pub fn server_time_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// Portul UDP al releului de voce, dacă e pornit.
+    pub fn voice_port(&self) -> Option<u16> {
+        self.registry.voice().map(|v| v.port())
     }
 
     /// Numărul de camere deschise.
@@ -94,5 +106,6 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "version": env!("CARGO_PKG_VERSION"),
         "protocol_version": natrix_protocol::PROTOCOL_VERSION,
         "rooms": state.room_count(),
+        "voice_port": state.voice_port(),
     }))
 }

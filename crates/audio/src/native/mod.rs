@@ -14,6 +14,8 @@ pub mod device;
 pub mod feeder;
 pub mod output;
 pub mod renderer;
+pub mod voice_bus;
 
 pub use device::{Capture, DeviceChoice, output_devices};
 pub use output::{EngineStats, NativeOutput};
+pub use voice_bus::{VoiceBus, VoiceSink};
