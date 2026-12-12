@@ -142,6 +142,21 @@ export const netApi = {
   },
 };
 
+/** Adresa scrisă de om -> URL complet: "100.64.0.7" -> "ws://100.64.0.7:8080/ws". */
+export function normalizeServerUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(/^wss?:\/\//.test(text) ? text : `ws://${text}`);
+    if (!url.hostname) return null;
+    // Portul implicit al serverului Natrix; la wss:// rămâne cel standard (443).
+    if (!url.port && url.protocol === "ws:") url.port = "8080";
+    return `${url.protocol}//${url.host}/ws`;
+  } catch {
+    return null;
+  }
+}
+
 /** Normalizează un cod scris de om ("k7m-pq2" -> "K7MPQ2"); null dacă e invalid. */
 export function normalizeCode(input: string): string | null {
   const code = input.replace(/[\s-]/g, "").toUpperCase();

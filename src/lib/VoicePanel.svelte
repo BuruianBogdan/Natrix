@@ -12,9 +12,11 @@
   const percent = (db: number) => Math.min(100, Math.max(0, ((db + 80) / 80) * 100));
 
   onMount(() => {
+    // De ~6 ori pe secundă și fără animație CSS: indicatorul nu are voie să
+    // consume mai mult decât vocea însăși (animația redesena la 60 fps).
     const timer = setInterval(async () => {
-      if (voice.connected) mic = await voice.level();
-    }, 80);
+      if (voice.connected && !voice.status?.muted && !document.hidden) mic = await voice.level();
+    }, 160);
     return () => clearInterval(timer);
   });
 
@@ -75,13 +77,13 @@
           value={voice.settings.mode}
           onchange={(e) => voice.update({ mode: e.currentTarget.value as "vad" | "ptt" })}
         >
-          <option value="vad">Când vorbesc (activare vocală)</option>
-          <option value="ptt">Cât țin o tastă (push-to-talk)</option>
+          <option value="vad">Când vorbesc (automat)</option>
+          <option value="ptt">Cât țin o tastă (PTT)</option>
         </select>
       </label>
       {#if voice.settings.mode === "vad"}
         <label>
-          <span class="muted small">Prag: {Math.round(voice.settings.threshold_db)} dB (mai la dreapta = vorbește mai tare)</span>
+          <span class="muted small">Prag: {Math.round(voice.settings.threshold_db)} dB (spre dreapta: mai puțin sensibil)</span>
           <input
             type="range"
             min="-80"
@@ -169,7 +171,6 @@
     height: 100%;
     border-radius: 999px;
     background: var(--border);
-    transition: width 80ms linear;
   }
   .meter.live .fill {
     background: var(--green-light);

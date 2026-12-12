@@ -75,6 +75,13 @@ class RoomStore {
     this.status ??= await netApi.getConnectionStatus();
   }
 
+  /** Schimbă serverul (conexiunea repornește). */
+  async setServer(url: string) {
+    await this.run(netApi.setServerUrl(url));
+    this.profile = await netApi.getProfile();
+    this.room = null;
+  }
+
   async create() {
     await this.run(netApi.createRoom());
   }

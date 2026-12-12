@@ -3,7 +3,7 @@
   import ConnectionBadge from "./ConnectionBadge.svelte";
   import Logo from "./Logo.svelte";
   import RoomQueue from "./RoomQueue.svelte";
-  import { netApi, normalizeCode } from "./net";
+  import { netApi, normalizeCode, normalizeServerUrl } from "./net";
   import { rooms } from "./room.svelte";
   import VoicePanel from "./VoicePanel.svelte";
 
@@ -15,6 +15,17 @@
   function join(e: SubmitEvent) {
     e.preventDefault();
     if (validCode) rooms.join(validCode);
+  }
+
+  // Adresa serverului: `null` = nu o edităm acum.
+  let serverInput = $state<string | null>(null);
+  let validServer = $derived(normalizeServerUrl(serverInput ?? ""));
+
+  async function saveServer(e: SubmitEvent) {
+    e.preventDefault();
+    if (!validServer) return;
+    await rooms.setServer(validServer);
+    serverInput = null;
   }
 
   async function copyCode() {
@@ -125,6 +136,18 @@
         <button class="primary" disabled={!connected || !validCode}>Intră</button>
       </form>
     </div>
+    <form class="server" onsubmit={saveServer}>
+      {#if serverInput === null}
+        <span class="muted small">Server: {rooms.profile?.server_url}</span>
+        <button type="button" class="ghost small" onclick={() => (serverInput = rooms.profile?.server_url ?? "")}>
+          Schimbă
+        </button>
+      {:else}
+        <input bind:value={serverInput} placeholder="ex. 100.64.0.7" spellcheck="false" autocomplete="off" />
+        <button class="primary" disabled={!validServer}>Salvează</button>
+        <button type="button" class="ghost" onclick={() => (serverInput = null)}>Renunță</button>
+      {/if}
+    </form>
     {#if !connected}
       <p class="muted hint">
         {#if rooms.status?.state === "Failed"}
@@ -196,6 +219,16 @@
     letter-spacing: 0.2em;
     text-transform: uppercase;
     text-align: center;
+  }
+  .server {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1rem;
+    max-width: 640px;
+  }
+  .server input {
+    flex: 1;
   }
   .hint {
     margin-top: 1rem;
