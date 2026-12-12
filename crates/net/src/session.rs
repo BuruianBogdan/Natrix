@@ -121,6 +121,7 @@ pub(crate) async fn run(
                         client.update(|s| s.room = None);
                     }
                     Some(NetCommand::SetName(name)) => client.config.name = name,
+                    Some(NetCommand::Voice(_)) => {}
                     Some(NetCommand::CreateRoom) | Some(NetCommand::Room(_)) => client.local_error("nu ești conectat la server; încearcă din nou în câteva secunde"),
                 },
             }
@@ -193,6 +194,13 @@ impl Client {
                         Some(NetCommand::CreateRoom) => ClientMessage::CreateRoom,
                         Some(NetCommand::JoinRoom(code)) => {
                             self.desired_room = Some(code.clone());
+                            // Înainte de `Welcome` doar o ținem minte: intrarea
+                            // o face `on_server`, altfel am intra de două ori.
+                            if self.shared.status.lock().unwrap().state
+                                != ConnectionState::Connected
+                            {
+                                continue;
+                            }
                             ClientMessage::JoinRoom { code }
                         }
                         Some(NetCommand::LeaveRoom) => {
@@ -200,6 +208,7 @@ impl Client {
                             ClientMessage::LeaveRoom
                         }
                         Some(NetCommand::Room(r)) => self.room_message(r),
+                        Some(NetCommand::Voice(m)) => m,
                     };
                     if let Err(e) = send(&mut ws, &msg).await {
                         return SessionEnd::Lost(e);

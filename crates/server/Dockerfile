@@ -5,7 +5,7 @@
 # Construire (din rădăcina repo-ului):
 #   docker build -f crates/server/Dockerfile -t natrix-server .
 # Rulare:
-#   docker run -p 8080:8080 -v natrix-data:/data natrix-server
+#   docker run -p 8080:8080 -p 8090:8090/udp -v natrix-data:/data natrix-server
 
 FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
@@ -20,8 +20,11 @@ COPY --from=builder /src/target/release/natrix-server /usr/local/bin/natrix-serv
 USER natrix
 ENV NATRIX_HOST=0.0.0.0 \
     NATRIX_PORT=8080 \
+    NATRIX_VOICE_PORT=8090 \
     NATRIX_DATABASE=/data/natrix-server.db \
     RUST_LOG=info
 EXPOSE 8080
+# Releul de voce (QUIC).
+EXPOSE 8090/udp
 VOLUME ["/data"]
 CMD ["natrix-server"]

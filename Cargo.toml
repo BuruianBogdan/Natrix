@@ -22,6 +22,7 @@ natrix-net = { path = "crates/net" }
 natrix-sync = { path = "crates/sync" }
 natrix-jam = { path = "crates/jam" }
 natrix-decode = { path = "crates/decode" }
+natrix-voice = { path = "crates/voice" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }
@@ -51,6 +52,13 @@ sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runti
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
 rand = "0.10"
+
+# Voce (Faza 5). `opus` compilează libopus din surse: are nevoie de cmake.
+opus = "0.4"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+ring = "0.17"
+bytes = "1"
 
 # Profil de release optimizat pentru binar mic (recomandat de Tauri).
 [profile.release]

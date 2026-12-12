@@ -1,0 +1,27 @@
+[package]
+name = "natrix-voice"
+description = "Vocea: captură microfon, Opus, jitter buffer, transport QUIC. Fără Tauri."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+natrix-audio = { workspace = true }
+natrix-protocol = { workspace = true }
+cpal = { workspace = true }
+rubato = { workspace = true }
+rtrb = { workspace = true }
+opus = { workspace = true }
+quinn = { workspace = true }
+ring = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+natrix-net = { workspace = true }
+natrix-server = { path = "../server" }
+axum = { workspace = true }
+tracing-subscriber = { workspace = true }

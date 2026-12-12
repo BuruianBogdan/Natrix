@@ -37,3 +37,4 @@ natrix-protocol = { workspace = true }
 tokio = { workspace = true }
 natrix-jam = { workspace = true }
 natrix-sync = { workspace = true }
+natrix-voice = { workspace = true }

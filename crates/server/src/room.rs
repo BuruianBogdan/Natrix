@@ -26,6 +26,7 @@
 //! (vezi `playback.rs`).
 
 mod playback;
+mod voice;
 
 use crate::registry::Registry;
 use natrix_protocol::{ClientMessage, DeviceId, Member, QueueItem, RoomPlayback, ServerMessage};
@@ -119,6 +120,8 @@ struct MemberState {
     /// Crește la fiecare deconectare; un `GraceExpired` vechi (de la o
     /// deconectare anterioară) are alt epoch și e ignorat.
     epoch: u64,
+    /// `Some` cât timp membrul e în vocea camerei.
+    voice: Option<voice::InVoice>,
 }
 
 impl MemberState {
@@ -153,6 +156,8 @@ struct Room {
     host_only: bool,
     /// Starea Waiting: cine a încărcat piesa curentă.
     waiting: Option<Waiting>,
+    /// Următorul `speaker_id` de dat (fiecare intrare în voce primește altul).
+    next_speaker: u16,
     /// Ca să-și programeze singur evenimente (timere).
     self_tx: mpsc::Sender<RoomCmd>,
     registry: Arc<Registry>,
@@ -177,6 +182,7 @@ pub fn spawn_room(
         version: 0,
         host_only: false,
         waiting: None,
+        next_speaker: 1,
         self_tx: tx.clone(),
         registry,
     };
@@ -240,6 +246,8 @@ impl Room {
                         self.broadcast(ServerMessage::MemberUpdated { member }, None);
                         // Cine s-a deconectat nu mai e așteptat să încarce piesa.
                         self.member_gone(&device_id);
+                        // Vocea nu așteaptă: la revenire cere un token nou.
+                        self.voice_leave(i);
                         self.schedule(
                             self.timings.reconnect_grace,
                             RoomCmd::GraceExpired { device_id, epoch },
@@ -265,7 +273,11 @@ impl Room {
                 device_id,
                 conn,
                 msg,
-            } => self.request(&device_id, conn, msg),
+            } => {
+                if !self.voice_request(&device_id, conn, &msg) {
+                    self.request(&device_id, conn, msg);
+                }
+            }
             RoomCmd::ReadyTimeout { version } => self.ready_timeout(version),
             RoomCmd::TrackEnd { version } => self.track_end(version),
         }
@@ -290,6 +302,8 @@ impl Room {
                     // Conexiunea veche e înlocuită: îi spunem că a ieșit.
                     let _ = old_tx.send(ServerMessage::RoomLeft);
                 }
+                self.voice_leave(i);
+                let m = &mut self.members[i];
                 m.name = name;
                 m.epoch += 1; // anulează un eventual GraceExpired în așteptare
                 let member = m.public();
@@ -302,6 +316,7 @@ impl Room {
                     name,
                     conn: Some((conn, tx)),
                     epoch: 0,
+                    voice: None,
                 };
                 let public = member.public();
                 self.members.push(member);
@@ -319,6 +334,7 @@ impl Room {
 
     /// Scoate membrul `i` și anunță ceilalți membri.
     fn remove(&mut self, i: usize) {
+        self.voice_leave(i);
         let removed = self.members.remove(i);
         self.member_gone(&removed.device_id);
         tracing::debug!(code = %self.code, device_id = %removed.device_id, "membru scos");
@@ -352,6 +368,7 @@ impl Room {
                 playback: self.playback.clone(),
                 host_only: self.host_only,
                 version: self.version,
+                voice: self.voice_members(),
             });
         }
     }

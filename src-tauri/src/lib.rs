@@ -8,8 +8,9 @@ mod audio_settings;
 mod commands;
 mod room;
 mod settings;
+mod voice;
 
-use natrix_audio::{AudioEvent, AudioHandle, DeviceChoice, NativeOutput};
+use natrix_audio::{AudioEvent, AudioHandle, DeviceChoice, NativeOutput, VoiceBus};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
@@ -65,14 +66,19 @@ pub fn run() {
             // firul audio (vezi comentariile din crates/audio/src/lib.rs).
             // Motorul audio propriu, pe placa de sunet aleasă în setări.
             let device = settings::Settings::load(&data_dir.join("settings.json")).output_device;
-            let (audio, events, _thread) =
-                natrix_audio::spawn(move || NativeOutput::open(DeviceChoice::System(device)));
+            // Prin `voice_bus`, vocea prietenilor intră în același mixer.
+            let voice_bus = VoiceBus::default();
+            let bus = voice_bus.clone();
+            let (audio, events, _thread) = natrix_audio::spawn(move || {
+                NativeOutput::open_with_voice(DeviceChoice::System(device), bus)
+            });
 
             let net = room::NetState::new(
                 data_dir.join("settings.json"),
                 audio.clone(),
                 db_path.clone(),
                 app.handle().clone(),
+                voice_bus,
             );
             let player_channel = Arc::new(Mutex::new(None));
             forward_player_events(
@@ -150,6 +156,16 @@ pub fn run() {
             audio_settings::list_output_devices,
             audio_settings::get_output_device,
             audio_settings::set_output_device,
+            voice::voice_join,
+            voice::voice_leave,
+            voice::voice_set_muted,
+            voice::voice_ptt,
+            voice::voice_level,
+            voice::get_voice_status,
+            voice::get_voice_stats,
+            voice::get_voice_settings,
+            voice::set_voice_settings,
+            voice::list_input_devices,
         ])
         .run(tauri::generate_context!())
         .expect("eroare la pornirea aplicației Tauri");

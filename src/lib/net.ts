@@ -8,6 +8,14 @@ export interface Member {
   connected: boolean; // false = deconectat, dar încă în perioada de grație (60 s)
 }
 
+/** Un membru aflat în vocea camerei (crates/protocol: VoiceMember). */
+export interface VoiceMember {
+  device_id: string;
+  speaker_id: number;
+  muted: boolean;
+  speaking: boolean;
+}
+
 /** Ancora de redare a camerei (crates/protocol: RoomPlayback). */
 export interface RoomPlayback {
   track_id: string;
@@ -41,6 +49,7 @@ export interface RoomView {
   queue: QueueItem[];
   host_only: boolean;
   version: number;
+  voice: VoiceMember[];
 }
 
 /** Starea redării comune pe acest calculator (eveniment `room://local`). */
@@ -75,6 +84,7 @@ export type ServerMessage =
       queue: QueueItem[];
       host_only: boolean;
       version: number;
+      voice: VoiceMember[];
     }
   | { type: "PlaybackUpdate"; playback: RoomPlayback | null; version: number }
   | { type: "QueueUpdate"; queue: QueueItem[]; version: number }
@@ -84,6 +94,11 @@ export type ServerMessage =
   | { type: "MemberUpdated"; member: Member }
   | { type: "MemberLeft"; device_id: string }
   | { type: "HostChanged"; host_id: string }
+  | { type: "VoiceToken"; token: string; port: number; fingerprint: string; speaker_id: number }
+  | { type: "VoiceJoined"; member: VoiceMember }
+  | { type: "VoiceLeft"; device_id: string; speaker_id: number }
+  | { type: "SpeakingChanged"; device_id: string; speaking: boolean }
+  | { type: "MuteChanged"; device_id: string; muted: boolean }
   | { type: "RoomLeft" }
   | { type: "Pong"; client_time_ms: number; server_recv_ms: number; server_send_ms: number }
   | { type: "Error"; code: string; message: string };
@@ -126,6 +141,21 @@ export const netApi = {
     return invoke<void>("subscribe_room", { channel });
   },
 };
+
+/** Adresa scrisă de om -> URL complet: "100.64.0.7" -> "ws://100.64.0.7:8080/ws". */
+export function normalizeServerUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(/^wss?:\/\//.test(text) ? text : `ws://${text}`);
+    if (!url.hostname) return null;
+    // Portul implicit al serverului Natrix; la wss:// rămâne cel standard (443).
+    if (!url.port && url.protocol === "ws:") url.port = "8080";
+    return `${url.protocol}//${url.host}/ws`;
+  } catch {
+    return null;
+  }
+}
 
 /** Normalizează un cod scris de om ("k7m-pq2" -> "K7MPQ2"); null dacă e invalid. */
 export function normalizeCode(input: string): string | null {
