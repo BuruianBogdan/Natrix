@@ -153,7 +153,7 @@ npm run tauri build                                      # build de release
 - [x] **Faza 4 – Motor audio propriu:** symphonia + rubato + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
 - [ ] **Faza 5 – Voce v1:** Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer, ducking
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
-- [ ] **Faza 7 – Distribuție:** semnare, updater, raportare erori opt-in, GDPR
+- [ ] **Faza 7 – Distribuție:** pachete nesemnate (cost zero), updater, raportare erori opt-in, GDPR
 - [ ] **Faza 8 – Mobil:** pluginuri Kotlin/Swift, redare în fundal, captură nativă
 - [ ] **Faza 9 – Scalare:** OAuth, Postgres, mai multe noduri, surse licențiate, rotație DJ
 

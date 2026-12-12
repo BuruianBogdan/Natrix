@@ -71,6 +71,7 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
 - În mesajele de commit, în Pull Request-uri și în cod **nu te menționezi**: fără „Co-Authored-By: Claude”, fără „Generated with Claude Code”, fără semnături sau linkuri de sesiune. Commit-urile apar doar pe numele lui Bogdan.
 - Mesajele de commit sunt **scurte, în română, la imperativ** (ex: „Adaugă sincronizarea ceasului”).
 - Commit-uri mici, câte unul după fiecare pas care funcționează.
+- **Cost zero**: nu folosim servicii, găzduire, certificate sau dependențe plătite. Pentru test, serverul rulează local sau pe calculatorul lui Bogdan, iar prietenii se conectează prin Tailscale (plan gratuit). Mai târziu, eventual, pe Oracle Cloud Always Free.
 
 ## Comenzi utile
 ```bash
