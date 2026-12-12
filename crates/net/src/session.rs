@@ -194,6 +194,13 @@ impl Client {
                         Some(NetCommand::CreateRoom) => ClientMessage::CreateRoom,
                         Some(NetCommand::JoinRoom(code)) => {
                             self.desired_room = Some(code.clone());
+                            // Înainte de `Welcome` doar o ținem minte: intrarea
+                            // o face `on_server`, altfel am intra de două ori.
+                            if self.shared.status.lock().unwrap().state
+                                != ConnectionState::Connected
+                            {
+                                continue;
+                            }
                             ClientMessage::JoinRoom { code }
                         }
                         Some(NetCommand::LeaveRoom) => {
