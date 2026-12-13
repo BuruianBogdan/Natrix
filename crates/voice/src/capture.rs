@@ -12,7 +12,7 @@
 use crate::controls::VoiceControls;
 use crate::process::Processor;
 use crate::resample::Resampler;
-use crate::transmit::Transmitter;
+use crate::transmit::{PacketNumbers, Transmitter};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SizedSample};
 use natrix_audio::VoiceBus;
@@ -92,11 +92,12 @@ impl Capture {
         controls: Arc<VoiceControls>,
         bus: VoiceBus,
         sink: CaptureSink,
+        numbers: PacketNumbers,
         testing: bool,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
-        let mut transmitter = Transmitter::new(bitrate)?;
+        let mut transmitter = Transmitter::new(bitrate, numbers)?;
         if testing {
             transmitter = transmitter.for_test();
         }

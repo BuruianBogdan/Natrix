@@ -9,6 +9,7 @@ use crate::capture::{Capture, CaptureSink, InputChoice, OnMicError};
 use crate::codec::DEFAULT_BITRATE;
 use crate::controls::VoiceControls;
 use crate::playout::Arrival;
+use crate::transmit::PacketNumbers;
 use natrix_audio::VoiceBus;
 use serde::Serialize;
 use std::sync::mpsc::Sender;
@@ -66,7 +67,15 @@ impl MicTest {
             speaking: Box::new(|_| {}),
             error,
         };
-        let capture = Capture::start(input, DEFAULT_BITRATE, controls, bus, sink, true)?;
+        let capture = Capture::start(
+            input,
+            DEFAULT_BITRATE,
+            controls,
+            bus,
+            sink,
+            PacketNumbers::default(),
+            true,
+        )?;
         let task = tokio::spawn(async move {
             tokio::time::sleep(RECORD_TIME).await;
             done();

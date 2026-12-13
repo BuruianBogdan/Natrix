@@ -8,6 +8,7 @@ use crate::codec::DEFAULT_BITRATE;
 use crate::controls::{VoiceControls, VoiceMode};
 use crate::mic_test::{MicTest, TestState};
 use crate::playout::{self, Arrival, PlayoutControls, PlayoutStats};
+use crate::transmit::PacketNumbers;
 use crate::transport::{self, Ticket};
 use natrix_audio::{VoiceBus, VoiceMix};
 use natrix_protocol::{ClientMessage, DeviceId, ErrorCode, ServerMessage};
@@ -287,6 +288,7 @@ struct Session {
     capture: Option<Capture>,
     /// Spre firul de redare (și testul de microfon redă tot pe aici).
     packets: Sender<Arrival>,
+    numbers: PacketNumbers,
 }
 
 impl Drop for Session {
@@ -628,6 +630,7 @@ impl Actor {
             conn,
             capture: None,
             packets: test_packets,
+            numbers: PacketNumbers::default(),
         });
         self.backoff = RETRY_START;
         self.status(|s| {
@@ -672,6 +675,7 @@ impl Actor {
                     }
                 }),
             },
+            session.numbers.clone(),
             false,
         );
         match result {

@@ -457,6 +457,20 @@ async fn testul_de_microfon_se_aude_doar_local_chiar_si_pe_mut() {
     // După test, microfonul se întoarce la cameră.
     ana.voice.set_muted(false);
     eventually("Bob o aude pe Ana", || bob.hears(ANA) > LOUD).await;
+
+    // Un test la mijlocul conversației: imediat după el, Bob o aude din nou.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ana.voice.start_test();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    ana.voice.stop_test();
+    eventually("testul s-a terminat", || {
+        ana.voice.status().test == TestState::Off
+    })
+    .await;
+    bob.heard.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(bob.hears(ANA) > LOUD, "se aude imediat după test");
+    assert_eq!(bob.voice.stats().unwrap().voice_late, 0);
 }
 
 /// Doar UDP-ul cade (firewall, schimbare de Wi-Fi): WebSocket-ul rămâne.
