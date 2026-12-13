@@ -26,6 +26,9 @@ pub enum DeviceChoice {
         skew: f64,
         /// Dacă e dat, tot ce se redă se adaugă aici (stereo intercalat).
         capture: Option<Capture>,
+        /// `true` = „căștile au fost scoase": dispozitivul se oprește și nu se
+        /// mai poate deschide.
+        unplugged: Arc<AtomicBool>,
     },
 }
 
@@ -37,6 +40,7 @@ impl DeviceChoice {
             period: Duration::from_millis(10),
             skew: 1.0,
             capture: None,
+            unplugged: Arc::default(),
         }
     }
 }
@@ -55,6 +59,9 @@ pub fn output_devices() -> Vec<String> {
 /// Rata de eșantionare la care va rula dispozitivul ales.
 pub fn device_rate(choice: &DeviceChoice) -> Result<u32, String> {
     match choice {
+        DeviceChoice::Fake { unplugged, .. } if unplugged.load(Ordering::Relaxed) => {
+            Err("dispozitivul simulat e deconectat".into())
+        }
         DeviceChoice::Fake { rate, .. } => Ok(*rate),
         DeviceChoice::System(name) => {
             let device = find_device(name.as_deref())?;
@@ -64,6 +71,24 @@ pub fn device_rate(choice: &DeviceChoice) -> Result<u32, String> {
             Ok(config.sample_rate())
         }
     }
+}
+
+/// Placa aleasă explicit în setări e conectată? (Pentru cea implicită a
+/// sistemului răspunsul e mereu da.)
+pub fn is_preferred_present(choice: &DeviceChoice) -> bool {
+    match choice {
+        DeviceChoice::System(Some(name)) => output_devices().contains(name),
+        _ => true,
+    }
+}
+
+/// Eroarea înseamnă că stream-ul e mort? (Schimbarea plăcii implicite o
+/// urmează sistemul singur, iar un buffer pierdut nu contează.)
+fn is_fatal(kind: cpal::ErrorKind) -> bool {
+    matches!(
+        kind,
+        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+    )
 }
 
 fn find_device(name: Option<&str>) -> Result<cpal::Device, String> {
@@ -114,6 +139,7 @@ pub fn start(
             period,
             skew,
             capture,
+            unplugged,
             ..
         } => {
             shared
@@ -121,7 +147,7 @@ pub fn start(
                 .store(latency.as_nanos() as u64, Ordering::Relaxed);
             let stop = Arc::new(AtomicBool::new(false));
             let (stop2, period, skew, rate) = (stop.clone(), *period, *skew, shared.device_rate);
-            let capture = capture.clone();
+            let (capture, unplugged) = (capture.clone(), unplugged.clone());
             let thread = std::thread::Builder::new()
                 .name("natrix-fake-device".into())
                 .spawn(move || {
@@ -130,6 +156,10 @@ pub fn start(
                     let mut buf = vec![0.0f32; frames * 2];
                     let mut next = Instant::now();
                     while !stop2.load(Ordering::Relaxed) {
+                        if unplugged.load(Ordering::Relaxed) {
+                            shared.lost.store(true, Ordering::Relaxed);
+                            return;
+                        }
                         renderer.render(&mut buf, 2);
                         // (Doar dispozitivul fals, pe firul lui: aici un lock e permis.)
                         if let Some(c) = &capture {
@@ -153,7 +183,13 @@ pub fn start(
             let format = supported.sample_format();
             let config = supported.config();
             let channels = config.channels as usize;
-            let on_error = |e| tracing::error!("eroare la ieșirea audio: {e}");
+            let state = shared.clone();
+            let on_error = move |e: cpal::Error| {
+                tracing::warn!("ieșirea audio: {e}");
+                if is_fatal(e.kind()) {
+                    state.lost.store(true, Ordering::Relaxed);
+                }
+            };
             let stream = match format {
                 cpal::SampleFormat::F32 => device.build_output_stream::<f32, _, _>(
                     config,

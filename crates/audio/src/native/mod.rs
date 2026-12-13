@@ -18,4 +18,4 @@ pub mod voice_bus;
 
 pub use device::{Capture, DeviceChoice, output_devices};
 pub use output::{EngineStats, NativeOutput};
-pub use voice_bus::{VoiceBus, VoiceSink};
+pub use voice_bus::{DEFAULT_DUCK_DB, EchoReference, VoiceBus, VoiceMix, VoiceSink};

@@ -62,6 +62,7 @@ impl Friend {
                 period: Duration::from_millis(10),
                 skew: 1.0,
                 capture: Some(heard.clone()),
+                unplugged: Arc::default(),
             },
             bus.clone(),
         )

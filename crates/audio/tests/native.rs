@@ -47,6 +47,7 @@ fn fake(capture: Option<Capture>, skew: f64) -> DeviceChoice {
         period: Duration::from_millis(10),
         skew,
         capture,
+        unplugged: Arc::default(),
     }
 }
 
@@ -357,5 +358,39 @@ fn actorul_cu_motorul_nou_corecteaza_o_placa_prea_rapida() {
             .iter()
             .all(|r| (r.output_latency_ms - 20.0).abs() < 0.5),
         "latența raportată de dispozitiv apare în raport"
+    );
+}
+
+#[test]
+fn castile_scoase_si_puse_la_loc_redarea_continua() {
+    let f = Files::new();
+    let p = f.wav("a.wav", RATE, 10.0, sine(RATE, 440.0));
+    let unplugged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let choice = DeviceChoice::Fake {
+        rate: RATE,
+        latency: LATENCY,
+        period: Duration::from_millis(10),
+        skew: 1.0,
+        capture: None,
+        unplugged: unplugged.clone(),
+    };
+    let mut out = NativeOutput::open(choice).unwrap();
+    out.set_volume(0.5);
+    out.load(&p, false).unwrap();
+    run_for(&mut out, Duration::from_millis(1_000));
+    let before = out.position();
+    assert!(ms(before) > 800.0);
+
+    unplugged.store(true, std::sync::atomic::Ordering::Relaxed);
+    run_for(&mut out, Duration::from_millis(1_500));
+    let stuck = ms(out.position());
+    assert!(stuck - ms(before) < 100.0, "fără placă, poziția stă pe loc");
+
+    unplugged.store(false, std::sync::atomic::Ordering::Relaxed);
+    run_for(&mut out, Duration::from_millis(2_000));
+    let after = ms(out.position());
+    assert!(
+        after > stuck + 700.0 && after < stuck + 2_050.0,
+        "a continuat de unde a rămas: {stuck:.0} → {after:.0} ms"
     );
 }
