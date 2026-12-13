@@ -5,7 +5,11 @@
   import RoomQueue from "./RoomQueue.svelte";
   import { netApi, normalizeCode, normalizeServerUrl } from "./net";
   import { rooms } from "./room.svelte";
+  import { voice } from "./voice.svelte";
   import VoicePanel from "./VoicePanel.svelte";
+
+  /** Membrul al cărui volum îl reglăm acum. */
+  let adjusting = $state<string | null>(null);
 
   let codeInput = $state("");
   let copied = $state(false);
@@ -81,7 +85,17 @@
                 <span class="crown" title="Host">👑</span>
               {/if}
               {#if v}
-                <span class="muted small">{v.muted ? "pe mut" : v.speaking ? "vorbește" : "în voce"}</span>
+                <span class="muted small">{v.muted ? "pe mut" : v.speaking ? "vorbește" : "în voice"}</span>
+                {#if m.device_id !== rooms.myId}
+                  <button
+                    class="volume"
+                    class:active={adjusting === m.device_id}
+                    title="Volumul lui {m.name}"
+                    onclick={() => (adjusting = adjusting === m.device_id ? null : m.device_id)}
+                  >
+                    {Math.round(voice.volumeOf(m.device_id) * 100)}%
+                  </button>
+                {/if}
               {/if}
               {#if !m.connected}
                 <span class="muted small">se reconectează…</span>
@@ -89,6 +103,19 @@
               {#if readyMark(m.device_id)}
                 {@const mark = readyMark(m.device_id)!}
                 <span class="mark {mark.cls}" title={mark.title}>{mark.sign}</span>
+              {/if}
+              {#if v && adjusting === m.device_id}
+                <input
+                  class="slider"
+                  type="range"
+                  min="0"
+                  max="2"
+                  step="0.05"
+                  aria-label="Volumul lui {m.name}"
+                  value={voice.volumeOf(m.device_id)}
+                  onchange={(e) => voice.setVolume(m.device_id, e.currentTarget.valueAsNumber)}
+                  ondblclick={() => voice.setVolume(m.device_id, 1)}
+                />
               {/if}
             </li>
           {/each}
@@ -329,6 +356,24 @@
     padding: 0.55rem 0.75rem;
     border-radius: 8px;
     background: var(--hover);
+  }
+  .members li {
+    flex-wrap: wrap;
+  }
+  .volume {
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .volume.active {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .slider {
+    flex-basis: 100%;
   }
   .members li.offline {
     opacity: 0.55;

@@ -45,8 +45,19 @@ pub fn start(
     // Actorul e un task tokio; `block_on` ne dă doar runtime-ul.
     let voice = tauri::async_runtime::block_on(async { Voice::spawn(config) });
     voice.set_mode(settings.voice.mode);
-    voice.set_threshold_db(settings.voice.threshold_db);
+    apply(&voice, &settings.voice);
     voice
+}
+
+/// Aplică setările care se pot schimba oricând, fără efecte secundare.
+fn apply(voice: &Voice, s: &VoiceSettings) {
+    let c = voice.controls();
+    c.set_threshold_db(s.threshold_db);
+    c.set_noise_suppression(s.noise_suppression);
+    c.set_echo_cancellation(s.echo_cancellation);
+    c.set_agc(s.agc);
+    voice.set_duck_db(s.duck_db);
+    voice.set_volumes(s.volumes.clone());
 }
 
 #[tauri::command]
@@ -62,6 +73,24 @@ pub fn voice_leave(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn voice_set_muted(state: State<'_, AppState>, muted: bool) {
     state.net.voice.set_muted(muted);
+}
+
+/// „Deafen": nu mai auzi pe nimeni și nu te mai aude nimeni.
+#[tauri::command]
+pub fn voice_set_deafened(state: State<'_, AppState>, deafened: bool) {
+    state.net.voice.set_deafened(deafened);
+}
+
+/// Testul de microfon: înregistrează ~5 s, apoi le redă doar aici.
+#[tauri::command]
+pub fn voice_test_start(state: State<'_, AppState>) {
+    state.net.voice.start_test();
+}
+
+/// Încheie înregistrarea mai devreme (sau oprește redarea).
+#[tauri::command]
+pub fn voice_test_stop(state: State<'_, AppState>) {
+    state.net.voice.stop_test();
 }
 
 /// Tasta de push-to-talk a fost apăsată / ridicată.
@@ -113,7 +142,7 @@ pub fn set_voice_settings(state: State<'_, AppState>, settings: VoiceSettings) -
     if old.mode != settings.mode {
         voice.set_mode(settings.mode);
     }
-    voice.set_threshold_db(settings.threshold_db);
+    apply(voice, &settings);
     if old.input_device != settings.input_device {
         voice.set_input(input(settings.input_device));
     }

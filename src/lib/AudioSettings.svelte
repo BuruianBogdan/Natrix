@@ -3,6 +3,8 @@
   // Bluetooth) și un asistent de calibrare cu metronom.
   import { onMount } from "svelte";
   import { api } from "./api";
+  import { ui } from "./ui.svelte";
+  import VoiceSettings from "./VoiceSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -83,6 +85,14 @@
       <h2>Setări audio</h2>
       <button class="icon" onclick={onclose} title="Închide">✕</button>
     </header>
+    <nav>
+      <button class:active={ui.settings === "output"} onclick={() => (ui.settings = "output")}>Ieșire și sincronizare</button>
+      <button class:active={ui.settings === "voice"} onclick={() => (ui.settings = "voice")}>Voce</button>
+    </nav>
+
+    {#if ui.settings === "voice"}
+      <VoiceSettings />
+    {:else}
 
     <section>
       <h3>Ieșire audio</h3>
@@ -147,6 +157,7 @@
         </p>
       {/if}
     </section>
+    {/if}
   </div>
 </div>
 
@@ -161,6 +172,8 @@
   }
   .dialog {
     width: 440px;
+    max-height: calc(100vh - 4rem);
+    overflow-y: auto;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 14px;
@@ -170,6 +183,23 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+  }
+  nav {
+    display: flex;
+    gap: 1rem;
+    margin-top: 0.9rem;
+    border-bottom: 1px solid var(--border);
+  }
+  nav button {
+    padding: 0 0 0.5rem;
+    background: none;
+    border-radius: 0;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+  }
+  nav button.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
   }
   h2 {
     margin: 0;
