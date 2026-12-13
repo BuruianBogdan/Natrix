@@ -11,6 +11,7 @@
   import RoomsView from "$lib/RoomsView.svelte";
   import { player } from "$lib/player.svelte";
   import { rooms } from "$lib/room.svelte";
+  import { voice } from "$lib/voice.svelte";
 
   type Screen = "library" | "rooms";
   let screen = $state<Screen>("library");
@@ -24,6 +25,7 @@
   onMount(async () => {
     player.init();
     await rooms.init();
+    await voice.init();
     ready = true;
   });
 
@@ -37,13 +39,18 @@
     }
     if (showSettings) return;
     const el = e.target as HTMLElement;
-    if (e.code !== "Space" || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+    if (voice.onKey(e, true)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.code !== "Space") return;
     e.preventDefault();
     player.togglePlay();
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onkeyup={(e) => voice.onKey(e, false)} onblur={() => voice.release()} />
 
 <div class="app">
   <div class="main">
@@ -63,7 +70,6 @@
           Camere
           {#if rooms.room}<span class="pill">{rooms.room.members.length}</span>{/if}
         </button>
-        <span class="nav-item soon" title="Vine în Faza 5">Voce</span>
         <button class="nav-item" onclick={() => (showSettings = true)}>Setări audio</button>
       </nav>
       <div class="me">
@@ -255,12 +261,9 @@
     background: var(--selected);
     box-shadow: inset 3px 0 0 var(--accent);
   }
-  .nav-item:not(.soon):not(.active):hover {
+  .nav-item:not(.active):hover {
     color: var(--text);
     background: var(--hover);
-  }
-  .nav-item.soon {
-    opacity: 0.45;
   }
   .pill {
     background: var(--green-dark);

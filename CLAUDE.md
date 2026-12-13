@@ -51,11 +51,21 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
   - Redare: `Schedule` la `local_instant_for(at_server_ms)`, plus `Preload` pentru piesa următoare.
   - `LocalStatus` (piese lipsă) pleacă printr-un callback. În aplicație e evenimentul `room://local`.
   - `tests/jam.rs`: server real + 3 participanți cu biblioteci și ieșire audio simulată; măsoară diferența de pornire.
+- `crates/voice` (`natrix-voice`): vocea, fără Tauri. Are nevoie de `cmake` la compilare (libopus). Serverul NU depinde de ea.
+  - `capture`: fir `natrix-voice-mic` (callback cpal → ring → rubato 48 kHz mono → cadre de 20 ms). `transmit`: poarta (PTT sau VAD pe energie cu histerezis și coadă de 300 ms), numerotarea pachetelor. Secvența crește doar la pachetele trimise, timestamp-ul mereu: gol în secvență = pierdere, gol doar în timestamp = pauză.
+  - `codec`: Opus 28 kb/s, FEC, DTX. Atenție la teste: un ton perfect constant e oprit de DTX (pare zgomot de fond); microfoanele false vorbesc „în silabe”.
+  - `jitter`: jitter buffer adaptiv 40–120 ms, logică pură cu timpul ca parametru (`jitter_tests.rs`). Ascunde pierderile cu FEC, apoi PLC.
+  - `playout`: fir `natrix-voice-out`, un decodor per vorbitor, mixare; scrie în a doua intrare a mixerului prin `natrix_audio::VoiceBus` (ring separat de clicuri; la schimbarea plăcii primește altul). Doarme când nu vorbește nimeni.
+  - `transport`: clientul QUIC; verifică certificatul prin amprenta primită pe WebSocket.
+  - `manager`: `Voice`, actor tokio: join/leave, reintrare automată după cădere, starea pentru UI.
+  - `tests/voice.rs`: server real + 3 clienți falși (inclusiv proxy UDP cu pierderi și jitter). Exemplul `friend` e un prieten fără interfață, pentru teste și măsurători.
+- Releul de voce e în `crates/server/src/voice.rs` (QUIC, `NATRIX_VOICE_PORT`, implicit UDP 8090): token de unică folosință per intrare, scrie el ID-ul vorbitorului, nu decodează. Semnalizarea (cine e în voce, mut, vorbește) e în `room/voice.rs`. `Config::default()` are vocea oprită.
 - `crates/net` (`natrix-net`): `NetClient::connect` pornește un task tokio cu reconectare (backoff 0,5 s → 10 s, cu jitter), reintrare automată în cameră, sincronizarea ceasului cu `natrix-sync`, cu `ClockSync` resetat la fiecare reconectare. Expune `offset_ms`, `offset_error_ms` și `clock_synced` în `ConnectionStatus`, plus `server_now_ms()` și `local_instant_for(server_ms)`. `room_request(RoomRequest)` trimite cereri de redare/coadă și pune singur `version`-ul ultimei stări primite. Evenimentele sunt `NetEvent` (Status, Identity, Server), cu tag `kind`. Exemplul `cli` simulează un prieten.
 - `src-tauri/src/room.rs`: comenzile de cameră `room_play`, `room_pause`, `room_resume`, `room_seek`, `room_skip`, `room_add` (după ID-ul piesei locale), `room_remove`, `room_move` și `room_set_host_only`. Tot aici rulează `RoomPlayer` (din `natrix-jam`) în task-ul care primește evenimentele de rețea. Mai are comenzile `get_profile`, `set_display_name`, `set_server_url`, `create_room`, `join_room`, `leave_room`, `get_connection_status`, `get_room` și `subscribe_room` (Channel de `NetEvent`). Ține `RoomView` actualizat în Rust. `settings.rs` salvează numele, token-ul, adresa serverului, `output_latency_ms` și `output_device` în `settings.json`. `audio_settings.rs` conține comenzile `get/set_output_latency`, `list_output_devices`, `get/set_output_device` și calibrarea (`start_calibration`, `calibration_tap`, `finish_calibration`). `NATRIX_DATA_DIR` schimbă folderul de date (mai multe instanțe), iar `NATRIX_SERVER_URL` schimbă serverul.
+- `src-tauri/src/voice.rs`: comenzile de voce (`voice_join`, `voice_leave`, `voice_set_muted`, `voice_ptt`, `voice_level`, `get/set_voice_settings`, `get_voice_status`, `get_voice_stats`, `list_input_devices`) și evenimentul `voice://status`. `NATRIX_FAKE_MIC=1` înlocuiește microfonul cu o voce sintetică. `Info.plist` conține textul permisiunii de microfon.
 - `src-tauri/src/commands.rs`: comenzile `add_folder`, `get_library`, `search_library`, `get_cover`, `subscribe_player`, `play_track`, `pause`, `resume`, `stop`, `seek`, `set_volume`, `next`, `previous`. Scanarea rulează pe firul `natrix-scan` și anunță prin evenimentele `library://scan-progress` și `library://updated`. Evenimentele player-ului merg prin `Channel`.
-- `src/`: UI SvelteKit (adapter-static, SPA) în Svelte 5 cu runes și TypeScript. `src/lib/api.ts` are tipurile, oglindă a celor din Rust. `player.svelte.ts` e starea reactivă a player-ului (interpolează poziția între tick-uri). Componente: `LibraryView`, `PlayerBar`, `SnakeProgress`, `Logo`, `RoomsView` (Lobby + cameră), `RoomQueue` (coada comună, drag), `NameDialog`, `ConnectionBadge`, `AudioSettings` (latență + calibrare) și `DebugPanel` (Ctrl/Cmd+Shift+D). În cameră, `player.svelte.ts` trimite cereri camerei în loc să comande playerul local. `net.ts` și `room.svelte.ts` sunt partea de rețea.
-- Tema vizuală e „șarpe de apă” (Natrix natrix): verde-măsliniu cu accent galben, culorile ca variabile CSS în `src/routes/+page.svelte`. Fără biblioteci UI.
+- `src/`: UI SvelteKit (adapter-static, SPA) în Svelte 5 cu runes și TypeScript. `src/lib/api.ts` are tipurile, oglindă a celor din Rust. `player.svelte.ts` e starea reactivă a player-ului (interpolează poziția între tick-uri). Componente: `LibraryView`, `PlayerBar`, `SnakeProgress`, `Logo`, `RoomsView` (Lobby + cameră), `RoomQueue` (coada comună, drag), `NameDialog`, `ConnectionBadge`, `AudioSettings` (latență + calibrare), `VoicePanel` (cu starea în `voice.svelte.ts`) și `DebugPanel` (Ctrl/Cmd+Shift+D). În cameră, `player.svelte.ts` trimite cereri camerei în loc să comande playerul local. `net.ts` și `room.svelte.ts` sunt partea de rețea.
+- Tema vizuală urmează logo-ul: teal închis cu accent auriu, culorile ca variabile CSS în `src/routes/+page.svelte`. Fără biblioteci UI.
 
 ## Convenții
 - Comentariile din cod sunt în **română**. Identificatorii rămân în engleză.
@@ -71,6 +81,7 @@ Aplicație Tauri 2 pentru ascultat muzică sincronizat cu prietenii (stil Spotif
 - În mesajele de commit, în Pull Request-uri și în cod **nu te menționezi**: fără „Co-Authored-By: Claude”, fără „Generated with Claude Code”, fără semnături sau linkuri de sesiune. Commit-urile apar doar pe numele lui Bogdan.
 - Mesajele de commit sunt **scurte, în română, la imperativ** (ex: „Adaugă sincronizarea ceasului”).
 - Commit-uri mici, câte unul după fiecare pas care funcționează.
+- **Cost zero**: nu folosim servicii, găzduire, certificate sau dependențe plătite. Pentru test, serverul rulează local sau pe calculatorul lui Bogdan, iar prietenii se conectează prin Tailscale (plan gratuit). Mai târziu, eventual, pe Oracle Cloud Always Free.
 
 ## Comenzi utile
 ```bash
@@ -83,6 +94,7 @@ cargo run -p natrix-server                                   # server pe :8080
 cargo run -p natrix-net --example cli -- Bob [COD]           # un „prieten” de test
 NATRIX_DATA_DIR=/tmp/natrix-2 ./target/debug/Natrix          # a doua instanță
 cargo run -p natrix-audio --example play -- a.mp3 b.flac   # motorul audio fără UI
+cargo run -p natrix-voice --example friend -- Bob [COD] --fals --fara-sunet   # prieten cu voce sintetică
 ```
 
 Atenție: `npm run tauri dev` are nevoie de `cargo` în PATH (`source "$HOME/.cargo/env"`).

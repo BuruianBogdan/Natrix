@@ -28,7 +28,7 @@
 
 mod session;
 
-use natrix_protocol::{ServerMessage, TrackInfo};
+use natrix_protocol::{ClientMessage, ServerMessage, TrackInfo};
 use natrix_sync::ClockSync;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -134,6 +134,8 @@ pub(crate) enum NetCommand {
     LeaveRoom,
     SetName(String),
     Room(RoomRequest),
+    /// Un mesaj de voce, trimis ca atare (nu are versiune).
+    Voice(ClientMessage),
     Shutdown,
 }
 
@@ -210,6 +212,13 @@ impl NetClient {
     /// Trimite o cerere de redare / coadă către camera curentă.
     pub fn room_request(&self, request: RoomRequest) {
         let _ = self.commands.send(NetCommand::Room(request));
+    }
+
+    /// Trimite un mesaj de voce (`VoiceJoin`, `VoiceLeave`, `SpeakingChanged`,
+    /// `MuteChanged`). Dacă nu suntem conectați se pierde: la revenirea în
+    /// cameră, vocea o ia oricum de la capăt (vezi `natrix-voice`).
+    pub fn voice(&self, message: ClientMessage) {
+        let _ = self.commands.send(NetCommand::Voice(message));
     }
 
     /// Schimbă numele afișat (clientul se reconectează și revine în cameră).

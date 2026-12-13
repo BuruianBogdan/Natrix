@@ -3,10 +3,13 @@
 
 use crate::AppState;
 use crate::settings::Settings;
-use natrix_audio::AudioHandle;
+use natrix_audio::{AudioHandle, VoiceBus};
 use natrix_jam::{PendingReady, RoomPlayer};
 use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent, RoomRequest};
-use natrix_protocol::{Member, RoomPlayback, ServerMessage, TrackId, TrackInfo, normalize_code};
+use natrix_protocol::{
+    Member, RoomPlayback, ServerMessage, TrackId, TrackInfo, VoiceMember, normalize_code,
+};
+use natrix_voice::Voice;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -28,6 +31,8 @@ pub struct RoomView {
     pub queue: Vec<natrix_protocol::QueueItem>,
     pub host_only: bool,
     pub version: u64,
+    /// Cine e în vocea camerei.
+    pub voice: Vec<VoiceMember>,
 }
 
 /// Tot ce ține de rețea în `AppState`.
@@ -40,6 +45,8 @@ pub struct NetState {
     pub channel: Arc<Mutex<Option<Channel<NetEvent>>>>,
     /// Piesa încărcată pentru Waiting, al cărei `Prepared` îl așteptăm.
     pub pending_ready: Arc<Mutex<Option<PendingReady>>>,
+    /// Vocea (microfon, conexiunea QUIC, redarea prietenilor).
+    pub voice: Arc<Voice>,
     audio: AudioHandle,
     db_path: PathBuf,
     app: AppHandle,
@@ -51,10 +58,15 @@ impl NetState {
         audio: AudioHandle,
         db_path: PathBuf,
         app: AppHandle,
+        voice_bus: VoiceBus,
     ) -> Self {
+        let client = Arc::new(Mutex::new(None));
+        let settings = Settings::load(&settings_path);
+        let voice = crate::voice::start(voice_bus, &settings, Arc::clone(&client), app.clone());
         Self {
-            client: Arc::new(Mutex::new(None)),
-            settings: Arc::new(Mutex::new(Settings::load(&settings_path))),
+            client,
+            voice: Arc::new(voice),
+            settings: Arc::new(Mutex::new(settings)),
             settings_path,
             room: Arc::new(Mutex::new(None)),
             channel: Arc::new(Mutex::new(None)),
@@ -72,6 +84,7 @@ impl NetState {
         let Some(name) = settings.display_name else {
             return; // prima pornire: UI-ul cere întâi numele
         };
+        self.voice.set_server_url(settings.server_url.clone());
         let (client, events) = NetClient::connect(NetConfig {
             url: settings.server_url,
             name,
@@ -99,10 +112,11 @@ impl NetState {
             Arc::clone(&self.settings),
             self.settings_path.clone(),
             player,
+            Arc::clone(&self.voice),
         ));
     }
 
-    fn save(&self) -> CmdResult<()> {
+    pub fn save(&self) -> CmdResult<()> {
         self.settings
             .lock()
             .unwrap()
@@ -130,6 +144,7 @@ async fn forward(
     settings: Arc<Mutex<Settings>>,
     settings_path: PathBuf,
     mut player: RoomPlayer,
+    voice: Arc<Voice>,
 ) {
     while let Some(event) = events.recv().await {
         match &event {
@@ -145,6 +160,7 @@ async fn forward(
             NetEvent::Server { message } => {
                 apply(&mut room.lock().unwrap(), message);
                 player.on_server(message);
+                voice.on_server(message);
             }
             NetEvent::Status { status } => {
                 if status.room.is_none() && room.lock().unwrap().take().is_some() {
@@ -170,6 +186,7 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
             queue,
             host_only,
             version,
+            voice,
         } => {
             *room = Some(RoomView {
                 code: code.clone(),
@@ -179,6 +196,7 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
                 queue: queue.clone(),
                 host_only: *host_only,
                 version: *version,
+                voice: voice.clone(),
             })
         }
         ServerMessage::RoomLeft => *room = None,
@@ -197,6 +215,26 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
                 }
                 ServerMessage::MemberLeft { device_id } => {
                     r.members.retain(|m| &m.device_id != device_id)
+                }
+                ServerMessage::VoiceJoined { member } => {
+                    r.voice.retain(|v| v.device_id != member.device_id);
+                    r.voice.push(member.clone());
+                }
+                ServerMessage::VoiceLeft { device_id, .. } => {
+                    r.voice.retain(|v| &v.device_id != device_id)
+                }
+                ServerMessage::SpeakingChanged {
+                    device_id,
+                    speaking,
+                } => {
+                    if let Some(v) = r.voice.iter_mut().find(|v| &v.device_id == device_id) {
+                        v.speaking = *speaking;
+                    }
+                }
+                ServerMessage::MuteChanged { device_id, muted } => {
+                    if let Some(v) = r.voice.iter_mut().find(|v| &v.device_id == device_id) {
+                        v.muted = *muted;
+                    }
                 }
                 ServerMessage::HostChanged { host_id } => r.host_id = host_id.clone(),
                 ServerMessage::PlaybackUpdate { playback, version } => {

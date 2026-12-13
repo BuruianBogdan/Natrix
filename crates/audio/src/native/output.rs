@@ -13,6 +13,7 @@
 use super::device::{self, DeviceChoice, RunningDevice};
 use super::feeder::{FeedCmd, FeedEvent, Feeder};
 use super::renderer::{Renderer, Shared};
+use super::voice_bus::{VoiceBus, VoiceSink};
 use crate::Output;
 use natrix_decode::SourceDecoder;
 use std::collections::VecDeque;
@@ -25,8 +26,10 @@ use std::time::{Duration, Instant};
 
 /// Cât audio decodat ținem în avans în ring.
 const RING: Duration = Duration::from_millis(500);
-/// Cât poate ține a doua intrare a mixerului (clicuri; mai târziu vocea).
+/// Cât poate ține ring-ul clicurilor de calibrare.
 const AUX_RING: Duration = Duration::from_secs(2);
+/// Capacitatea ring-ului de voce. Firul de voce ține în el doar ~20–40 ms.
+const VOICE_RING: Duration = Duration::from_millis(200);
 
 /// O piesă în șirul de cadre: de unde începe și cum se traduc cadrele în poziție.
 #[derive(Debug)]
@@ -96,18 +99,27 @@ pub struct NativeOutput {
     loaded: Option<PathBuf>,
     /// Piesa curentă n-a putut fi decodată: actorul trebuie să treacă mai departe.
     failed: bool,
+    /// Prin el primește firul de voce ring-ul celei de-a doua intrări.
+    voice_bus: VoiceBus,
 }
 
 impl NativeOutput {
     /// Pornește motorul pe dispozitivul ales.
     pub fn open(choice: DeviceChoice) -> Result<Self, String> {
+        Self::open_with_voice(choice, VoiceBus::default())
+    }
+
+    /// Ca `open`, cu legătura prin care vocea intră în mixer.
+    pub fn open_with_voice(choice: DeviceChoice, voice_bus: VoiceBus) -> Result<Self, String> {
         let rate = device::device_rate(&choice)?;
         let shared = Arc::new(Shared::new(rate));
         let frames = |d: Duration| (d.as_secs_f64() * rate as f64) as usize * 2;
         let (music_tx, music_rx) = rtrb::RingBuffer::new(frames(RING));
         let (aux_tx, aux_rx) = rtrb::RingBuffer::new(frames(AUX_RING));
-        let renderer = Renderer::new(music_rx, aux_rx, shared.clone());
+        let (voice_tx, voice_rx) = rtrb::RingBuffer::new(frames(VOICE_RING));
+        let renderer = Renderer::new(music_rx, aux_rx, voice_rx, shared.clone());
         let device = device::start(&choice, renderer, shared.clone())?;
+        voice_bus.offer(VoiceSink::new(voice_tx, rate));
 
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
@@ -136,6 +148,7 @@ impl NativeOutput {
             gapless: false,
             loaded: None,
             failed: false,
+            voice_bus,
         })
     }
 
@@ -253,7 +266,7 @@ impl NativeOutput {
                 self.shared.paused.load(Ordering::Relaxed),
             )
         });
-        let fresh = Self::open(choice)?;
+        let fresh = Self::open_with_voice(choice, self.voice_bus.clone())?;
         let old = std::mem::replace(self, fresh);
         drop(old);
         self.shared.set_volume(self.volume);

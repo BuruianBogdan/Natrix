@@ -23,7 +23,13 @@ pub struct Config {
     /// Cât așteptăm ca membrii să încarce o piesă nouă
     /// (`NATRIX_READY_TIMEOUT_MS`, implicit 5000).
     pub ready_timeout: Duration,
+    /// Adresa UDP a releului de voce (`NATRIX_VOICE_PORT`, implicit 8090;
+    /// `0` = fără voce). `None` = fără voce (implicit în teste).
+    pub voice_addr: Option<SocketAddr>,
 }
+
+/// Portul UDP implicit al releului de voce.
+pub const DEFAULT_VOICE_PORT: u16 = 8090;
 
 impl Default for Config {
     fn default() -> Self {
@@ -34,6 +40,7 @@ impl Default for Config {
             empty_room_ttl: Duration::from_secs(300),
             schedule_lead: Duration::from_millis(300),
             ready_timeout: Duration::from_secs(5),
+            voice_addr: None,
         }
     }
 }
@@ -67,6 +74,8 @@ impl Config {
         if let Some(ms) = parse("NATRIX_READY_TIMEOUT_MS")? {
             c.ready_timeout = Duration::from_millis(ms);
         }
+        let voice_port: u16 = parse("NATRIX_VOICE_PORT")?.unwrap_or(DEFAULT_VOICE_PORT);
+        c.voice_addr = (voice_port != 0).then(|| SocketAddr::new(c.addr.ip(), voice_port));
         Ok(c)
     }
 }

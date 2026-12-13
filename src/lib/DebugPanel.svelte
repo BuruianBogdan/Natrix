@@ -1,10 +1,32 @@
 <script lang="ts">
   // Ecranul de Debug (Ctrl/Cmd+Shift+D): ceasul, ancora camerei și
   // corecția de drift, ca să vezi exact cât de bine e sincronizat playerul.
+  import { onMount } from "svelte";
   import { player } from "./player.svelte";
   import { rooms } from "./room.svelte";
+  import { voice, type VoiceStats } from "./voice.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
+
+  // Vocea: cifrele și lățimea de bandă, măsurate din secundă în secundă.
+  let vs = $state<VoiceStats | null>(null);
+  let kbps = $state({ up: 0, down: 0 });
+  onMount(() => {
+    const timer = setInterval(async () => {
+      const now = await voice.stats();
+      if (now && vs) {
+        // +28 de octeți pe datagramă: antetele IPv4 și UDP.
+        const rate = (b1: number, b0: number, d1: number, d0: number) =>
+          Math.max(0, ((b1 - b0 + 28 * (d1 - d0)) * 8) / 1000);
+        kbps = {
+          up: rate(now.sent_bytes, vs.sent_bytes, now.sent_datagrams, vs.sent_datagrams),
+          down: rate(now.received_bytes, vs.received_bytes, now.received_datagrams, vs.received_datagrams),
+        };
+      }
+      vs = now;
+    }, 1000);
+    return () => clearInterval(timer);
+  });
 
   let s = $derived(rooms.status);
   let p = $derived(rooms.playback);
@@ -68,6 +90,20 @@
     <dt>Offset manual</dt>
     <dd>{sync?.latency_ms ?? "—"} ms</dd>
   </dl>
+
+  {#if vs}
+    <h4>Voce</h4>
+    <dl>
+      <dt>Trimis / primit</dt>
+      <dd>{f(kbps.up, 0)} / {f(kbps.down, 0)} kb/s</dd>
+      <dt>RTT releu</dt>
+      <dd>{f(vs.rtt_ms, 0)} ms</dd>
+      <dt>Rezervă (jitter buffer)</dt>
+      <dd>{f(vs.buffer_ms, 0)} ms</dd>
+      <dt>Refăcute / ascunse / târzii</dt>
+      <dd>{vs.voice_recovered} / {vs.voice_concealed} / {vs.voice_late} din {vs.voice_received}</dd>
+    </dl>
+  {/if}
 
   <div class="chart" title="Drift în ultimele ~30 s (±100 ms)">
     {#each bars as d, i (i)}

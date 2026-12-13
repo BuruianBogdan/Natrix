@@ -3,8 +3,9 @@
   import ConnectionBadge from "./ConnectionBadge.svelte";
   import Logo from "./Logo.svelte";
   import RoomQueue from "./RoomQueue.svelte";
-  import { netApi, normalizeCode } from "./net";
+  import { netApi, normalizeCode, normalizeServerUrl } from "./net";
   import { rooms } from "./room.svelte";
+  import VoicePanel from "./VoicePanel.svelte";
 
   let codeInput = $state("");
   let copied = $state(false);
@@ -14,6 +15,17 @@
   function join(e: SubmitEvent) {
     e.preventDefault();
     if (validCode) rooms.join(validCode);
+  }
+
+  // Adresa serverului: `null` = nu o edităm acum.
+  let serverInput = $state<string | null>(null);
+  let validServer = $derived(normalizeServerUrl(serverInput ?? ""));
+
+  async function saveServer(e: SubmitEvent) {
+    e.preventDefault();
+    if (!validServer) return;
+    await rooms.setServer(validServer);
+    serverInput = null;
   }
 
   async function copyCode() {
@@ -52,18 +64,24 @@
         <span class="muted small">Trimite-l prietenilor ca să intre în cameră.</span>
       </div>
 
+      <VoicePanel />
+
       <div class="members">
         <h3>Membri <span class="muted">· {rooms.room.members.length}</span></h3>
         <ul>
           {#each rooms.room.members as m (m.device_id)}
+            {@const v = rooms.voiceOf(m.device_id)}
             <li class:offline={!m.connected}>
-              <span class="avatar">{m.name.slice(0, 1).toUpperCase()}</span>
+              <span class="avatar" class:speaking={v?.speaking && !v.muted}>{m.name.slice(0, 1).toUpperCase()}</span>
               <span class="name">
                 {m.name}
                 {#if m.device_id === rooms.myId}<span class="muted">(tu)</span>{/if}
               </span>
               {#if m.device_id === rooms.room.host_id}
                 <span class="crown" title="Host">👑</span>
+              {/if}
+              {#if v}
+                <span class="muted small">{v.muted ? "pe mut" : v.speaking ? "vorbește" : "în voce"}</span>
               {/if}
               {#if !m.connected}
                 <span class="muted small">se reconectează…</span>
@@ -118,6 +136,18 @@
         <button class="primary" disabled={!connected || !validCode}>Intră</button>
       </form>
     </div>
+    <form class="server" onsubmit={saveServer}>
+      {#if serverInput === null}
+        <span class="muted small">Server: {rooms.profile?.server_url}</span>
+        <button type="button" class="ghost small" onclick={() => (serverInput = rooms.profile?.server_url ?? "")}>
+          Schimbă
+        </button>
+      {:else}
+        <input bind:value={serverInput} placeholder="ex. 100.64.0.7" spellcheck="false" autocomplete="off" />
+        <button class="primary" disabled={!validServer}>Salvează</button>
+        <button type="button" class="ghost" onclick={() => (serverInput = null)}>Renunță</button>
+      {/if}
+    </form>
     {#if !connected}
       <p class="muted hint">
         {#if rooms.status?.state === "Failed"}
@@ -189,6 +219,16 @@
     letter-spacing: 0.2em;
     text-transform: uppercase;
     text-align: center;
+  }
+  .server {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1rem;
+    max-width: 640px;
+  }
+  .server input {
+    flex: 1;
   }
   .hint {
     margin-top: 1rem;
@@ -303,6 +343,9 @@
     color: var(--text);
     font-weight: 700;
     font-size: 0.9rem;
+  }
+  .avatar.speaking {
+    box-shadow: 0 0 0 3px var(--green-light);
   }
   .name {
     flex: 1;

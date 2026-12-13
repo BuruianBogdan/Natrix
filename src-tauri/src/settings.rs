@@ -1,6 +1,7 @@
 //! Setările locale ale aplicației, într-un fișier JSON în folderul de date:
 //! numele afișat, token-ul anonim al dispozitivului și adresa serverului.
 
+use natrix_voice::VoiceMode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,32 @@ pub struct Settings {
     pub output_latency_ms: i64,
     /// Placa de sunet aleasă (după nume); `None` = cea implicită a sistemului.
     pub output_device: Option<String>,
+    /// Setările vocii.
+    pub voice: VoiceSettings,
+}
+
+/// Cum vorbim în camere. Aceeași structură circulă și spre interfață.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceSettings {
+    pub mode: VoiceMode,
+    /// Pragul activării vocale (dB; 0 = maxim).
+    pub threshold_db: f32,
+    /// Tasta de push-to-talk (`KeyboardEvent.code` din browser).
+    pub ptt_key: String,
+    /// Microfonul ales (după nume); `None` = cel implicit al sistemului.
+    pub input_device: Option<String>,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            mode: VoiceMode::Vad,
+            threshold_db: natrix_voice::controls::DEFAULT_THRESHOLD_DB,
+            ptt_key: "KeyV".into(),
+            input_device: None,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -31,6 +58,7 @@ impl Default for Settings {
             server_url: DEFAULT_SERVER_URL.into(),
             output_latency_ms: 0,
             output_device: None,
+            voice: VoiceSettings::default(),
         }
     }
 }

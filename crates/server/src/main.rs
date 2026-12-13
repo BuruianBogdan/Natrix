@@ -27,7 +27,10 @@ async fn main() {
     let state = match AppState::new(&config).await {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("nu pot deschide baza de date {}: {e}", config.database_url);
+            eprintln!(
+                "nu pot porni serverul (baza de date: {}): {e}",
+                config.database_url
+            );
             std::process::exit(1);
         }
     };
@@ -44,6 +47,11 @@ async fn main() {
         config.addr,
         config.database_url
     );
+
+    match state.voice_port() {
+        Some(port) => tracing::info!("releul de voce ascultă pe UDP {port}"),
+        None => tracing::info!("releul de voce e oprit (NATRIX_VOICE_PORT=0)"),
+    }
 
     if let Err(e) = serve(listener, state).await {
         tracing::error!("serverul s-a oprit cu eroare: {e}");

@@ -7,6 +7,7 @@
 use crate::code::generate_code;
 use crate::db::Db;
 use crate::room::{RoomHandle, RoomTimings, spawn_room};
+use crate::voice::VoiceRelay;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -14,15 +15,22 @@ pub struct Registry {
     rooms: Mutex<HashMap<String, RoomHandle>>,
     db: Db,
     timings: RoomTimings,
+    /// Releul de voce, dacă serverul îl are pornit.
+    voice: Option<Arc<VoiceRelay>>,
 }
 
 impl Registry {
-    pub fn new(db: Db, timings: RoomTimings) -> Arc<Self> {
+    pub fn new(db: Db, timings: RoomTimings, voice: Option<Arc<VoiceRelay>>) -> Arc<Self> {
         Arc::new(Self {
             rooms: Mutex::new(HashMap::new()),
             db,
             timings,
+            voice,
         })
+    }
+
+    pub fn voice(&self) -> Option<&VoiceRelay> {
+        self.voice.as_deref()
     }
 
     /// Creează o cameră cu un cod nou, unic printre camerele deschise.

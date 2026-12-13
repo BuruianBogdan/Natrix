@@ -15,6 +15,7 @@
 //! (vezi `natrix-sync` și docs/PLAN.md).
 
 mod code;
+pub mod voice;
 
 pub use code::{CODE_ALPHABET, CODE_LEN, normalize_code};
 
@@ -27,7 +28,8 @@ use serde::{Deserialize, Serialize};
 /// - 1: camere și membri (Faza 2)
 /// - 2: `Pong` cu ambele timestamp-uri ale serverului, `RoomPlayback` (Faza 3A)
 /// - 3: coada comună, cereri de redare cu `version`, starea Waiting (Faza 3B)
-pub const PROTOCOL_VERSION: u32 = 3;
+/// - 4: voce: VoiceJoin/Leave/Token, cine vorbește, cine e pe mut (Faza 5A)
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Identificatorul public al unui dispozitiv (îl văd ceilalți membri).
 pub type DeviceId = String;
@@ -110,6 +112,24 @@ pub enum ClientMessage {
         queue_item_id: String,
         found: bool,
     },
+
+    // ---- Voce ----
+    //
+    // Pe WebSocket circulă doar semnalizarea; sunetul merge separat, prin
+    // datagrame QUIC (vezi modulul `voice`).
+    /// Vreau să intru în vocea camerei. Răspuns: `VoiceToken`. Retrimis
+    /// după o cădere a conexiunii de voce (cere un token nou).
+    VoiceJoin,
+    /// Ies din voce (rămân în cameră).
+    VoiceLeave,
+    /// Am început / am terminat de vorbit (pentru indicatorul din listă).
+    SpeakingChanged {
+        speaking: bool,
+    },
+    /// Mi-am oprit / pornit microfonul.
+    MuteChanged {
+        muted: bool,
+    },
 }
 
 /// Ce știe toată lumea despre o piesă din coadă. Fișierul NU circulă:
@@ -140,6 +160,16 @@ pub struct Member {
     /// `false` cât timp membrul e deconectat, dar încă în perioada de grație
     /// (are 60 s să revină înainte să fie scos din cameră).
     pub connected: bool,
+}
+
+/// Un membru aflat în vocea camerei.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceMember {
+    pub device_id: DeviceId,
+    /// ID-ul scurt din pachetele de voce (dat de server la fiecare intrare).
+    pub speaker_id: u16,
+    pub muted: bool,
+    pub speaking: bool,
 }
 
 /// „Ancora de timp" a camerei: tot ce trebuie ca să știi ce se aude ACUM.
@@ -200,6 +230,8 @@ pub enum ErrorCode {
     NotAllowed,
     /// Elementul de coadă nu există (sau cererea nu are sens acum).
     InvalidRequest,
+    /// Serverul rulează fără releul de voce.
+    VoiceUnavailable,
     /// Mesaj JSON invalid sau necunoscut.
     BadMessage,
     /// Eroare internă a serverului.
@@ -226,6 +258,36 @@ pub enum ServerMessage {
         playback: Option<RoomPlayback>,
         host_only: bool,
         version: u64,
+        /// Cine e în vocea camerei.
+        voice: Vec<VoiceMember>,
+    },
+    /// Cum te conectezi la releul de voce (doar ție, după `VoiceJoin`).
+    VoiceToken {
+        /// Secret de unică folosință, valabil câteva secunde.
+        token: String,
+        /// Portul UDP al releului (pe aceeași adresă ca WebSocket-ul).
+        port: u16,
+        /// SHA-256 (hex) al certificatului self-signed: clientul acceptă
+        /// doar serverul care are exact acest certificat.
+        fingerprint: String,
+        speaker_id: u16,
+    },
+    /// Cineva a intrat în voce (sau a revenit, cu alt `speaker_id`).
+    VoiceJoined {
+        member: VoiceMember,
+    },
+    /// Cineva a ieșit din voce.
+    VoiceLeft {
+        device_id: DeviceId,
+        speaker_id: u16,
+    },
+    SpeakingChanged {
+        device_id: DeviceId,
+        speaking: bool,
+    },
+    MuteChanged {
+        device_id: DeviceId,
+        muted: bool,
     },
     /// Ancora de redare s-a schimbat (Play/Pauză/Seek/Skip/Waiting).
     PlaybackUpdate {
@@ -233,9 +295,15 @@ pub enum ServerMessage {
         version: u64,
     },
     /// Coada s-a schimbat.
-    QueueUpdate { queue: Vec<QueueItem>, version: u64 },
+    QueueUpdate {
+        queue: Vec<QueueItem>,
+        version: u64,
+    },
     /// Comutatorul „Doar host-ul controlează redarea" s-a schimbat.
-    HostOnlyChanged { host_only: bool, version: u64 },
+    HostOnlyChanged {
+        host_only: bool,
+        version: u64,
+    },
     /// Cine a încărcat piesa curentă (`ready`) și cui îi lipsește (`missing`).
     /// La finalul așteptării, cine nu e în niciuna din liste n-a răspuns la timp.
     ReadyStatus {
@@ -244,13 +312,21 @@ pub enum ServerMessage {
         missing: Vec<DeviceId>,
     },
     /// Un membru nou a intrat.
-    MemberJoined { member: Member },
+    MemberJoined {
+        member: Member,
+    },
     /// Starea unui membru s-a schimbat (de ex. s-a deconectat / a revenit).
-    MemberUpdated { member: Member },
+    MemberUpdated {
+        member: Member,
+    },
     /// Un membru a ieșit sau a fost scos după perioada de grație.
-    MemberLeft { device_id: DeviceId },
+    MemberLeft {
+        device_id: DeviceId,
+    },
     /// Host-ul s-a schimbat (cel vechi a plecat).
-    HostChanged { host_id: DeviceId },
+    HostChanged {
+        host_id: DeviceId,
+    },
     /// Confirmare că ai ieșit din cameră.
     RoomLeft,
     /// Răspuns la `Ping`, cu cele 4 momente ale schimbului în stil NTP:
@@ -265,7 +341,10 @@ pub enum ServerMessage {
     },
     /// Ceva n-a mers; conexiunea rămâne deschisă, cu excepția
     /// `IncompatibleVersion` și `InvalidToken`, după care serverul închide.
-    Error { code: ErrorCode, message: String },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
 }
 
 impl ClientMessage {
@@ -332,7 +411,7 @@ mod tests {
                 device_token: Some("secret".into()),
                 name: "Ana".into(),
             },
-            json!({"type": "Hello", "protocol_version": 3, "device_token": "secret", "name": "Ana"}),
+            json!({"type": "Hello", "protocol_version": 4, "device_token": "secret", "name": "Ana"}),
         );
         check_client(
             ClientMessage::Hello {
@@ -378,11 +457,12 @@ mod tests {
                 playback: None,
                 host_only: false,
                 version: 0,
+                voice: vec![],
             },
             json!({
                 "type": "RoomJoined", "code": "K7MPQ2", "host_id": "d1",
                 "members": [{"device_id": "d1", "name": "Ana", "connected": true}],
-                "queue": [], "playback": null, "host_only": false, "version": 0
+                "queue": [], "playback": null, "host_only": false, "version": 0, "voice": []
             }),
         );
         let id = TrackId::from_content(b"piesa");
@@ -403,6 +483,12 @@ mod tests {
                 }),
                 host_only: true,
                 version: 3,
+                voice: vec![VoiceMember {
+                    device_id: "d1".into(),
+                    speaker_id: 5,
+                    muted: false,
+                    speaking: true,
+                }],
             },
             json!({
                 "type": "RoomJoined", "code": "K7MPQ2", "host_id": "d1", "members": [],
@@ -411,7 +497,8 @@ mod tests {
                     "track_id": id.to_hex(), "queue_item_id": "q1", "position_ms": 1500,
                     "at_server_ms": 42000, "paused": false, "waiting": false, "version": 3
                 },
-                "host_only": true, "version": 3
+                "host_only": true, "version": 3,
+                "voice": [{"device_id": "d1", "speaker_id": 5, "muted": false, "speaking": true}]
             }),
         );
     }
@@ -589,6 +676,61 @@ mod tests {
         check_server(
             ServerMessage::error(ErrorCode::StaleVersion, "x"),
             json!({"type": "Error", "code": "StaleVersion", "message": "x"}),
+        );
+    }
+
+    #[test]
+    fn mesaje_de_voce() {
+        check_client(ClientMessage::VoiceJoin, json!({"type": "VoiceJoin"}));
+        check_client(ClientMessage::VoiceLeave, json!({"type": "VoiceLeave"}));
+        check_client(
+            ClientMessage::SpeakingChanged { speaking: true },
+            json!({"type": "SpeakingChanged", "speaking": true}),
+        );
+        check_client(
+            ClientMessage::MuteChanged { muted: true },
+            json!({"type": "MuteChanged", "muted": true}),
+        );
+        check_server(
+            ServerMessage::VoiceToken {
+                token: "abc".into(),
+                port: 8090,
+                fingerprint: "ff00".into(),
+                speaker_id: 3,
+            },
+            json!({"type": "VoiceToken", "token": "abc", "port": 8090, "fingerprint": "ff00", "speaker_id": 3}),
+        );
+        check_server(
+            ServerMessage::VoiceJoined {
+                member: VoiceMember {
+                    device_id: "d1".into(),
+                    speaker_id: 3,
+                    muted: false,
+                    speaking: false,
+                },
+            },
+            json!({"type": "VoiceJoined", "member": {"device_id": "d1", "speaker_id": 3, "muted": false, "speaking": false}}),
+        );
+        check_server(
+            ServerMessage::VoiceLeft {
+                device_id: "d1".into(),
+                speaker_id: 3,
+            },
+            json!({"type": "VoiceLeft", "device_id": "d1", "speaker_id": 3}),
+        );
+        check_server(
+            ServerMessage::SpeakingChanged {
+                device_id: "d1".into(),
+                speaking: true,
+            },
+            json!({"type": "SpeakingChanged", "device_id": "d1", "speaking": true}),
+        );
+        check_server(
+            ServerMessage::MuteChanged {
+                device_id: "d1".into(),
+                muted: true,
+            },
+            json!({"type": "MuteChanged", "device_id": "d1", "muted": true}),
         );
     }
 
