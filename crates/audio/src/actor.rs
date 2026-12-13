@@ -19,6 +19,16 @@ const SEEK_TOLERANCE: Duration = Duration::from_millis(40);
 /// Cât de des verificăm drift-ul în redarea sincronizată.
 const DRIFT_INTERVAL: Duration = Duration::from_millis(500);
 
+/// În modul economic (fereastra ascunsă, de obicei în timpul unui joc):
+/// verificări mai rare. O corecție începută continuă însă la ritmul normal,
+/// ca viteza să nu rămână schimbată prea mult.
+const LOW_POWER_DRIFT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Cât de des se trezește actorul fără comenzi. Comenzile programate și cele
+/// din canal îl trezesc oricum exact la timp, în ambele moduri.
+const TICK: Duration = Duration::from_millis(50);
+const LOW_POWER_TICK: Duration = Duration::from_millis(200);
+
 /// Linia de timp a redării sincronizate: „la momentul `at` eram la
 /// `position_ms`" (+ cât a trecut de atunci, dacă nu e pauză).
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +84,9 @@ pub enum Command {
     SetLatency(i64),
     /// Alege placa de sunet după nume (`None` = cea implicită a sistemului).
     SetOutputDevice(Option<String>),
+    /// Modul economic: nimeni nu se uită la fereastră, deci nu mai trimitem
+    /// poziția și verificăm drift-ul mai rar. Sunetul nu se schimbă.
+    SetLowPower(bool),
     /// Pragurile corecției de drift.
     SetDriftConfig(DriftConfig),
     /// Metronom pentru calibrare: `count` clicuri la `interval`, începând la `start`.
@@ -193,6 +206,7 @@ struct Actor<O: Output> {
     rate: f64,
     latency_ms: i64,
     last_drift_check: Instant,
+    low_power: bool,
 }
 
 impl<O: Output> Actor<O> {
@@ -211,6 +225,7 @@ impl<O: Output> Actor<O> {
             rate: 1.0,
             latency_ms: 0,
             last_drift_check: Instant::now(),
+            low_power: false,
         }
     }
 
@@ -218,9 +233,9 @@ impl<O: Output> Actor<O> {
     /// ca să trimitem poziția și să observăm sfârșitul piesei.
     fn run(mut self, commands: Receiver<Command>) {
         loop {
-            // Ne trezim fie la tick-ul obișnuit (50 ms), fie exact la
-            // momentul unei comenzi programate, dacă vine mai devreme.
-            let mut timeout = POSITION_INTERVAL / 5;
+            // Ne trezim fie la tick-ul obișnuit, fie exact la momentul unei
+            // comenzi programate, dacă vine mai devreme.
+            let mut timeout = if self.low_power { LOW_POWER_TICK } else { TICK };
             if let Some(p) = &self.pending {
                 timeout = timeout.min(self.trigger(p).saturating_duration_since(Instant::now()));
             }
@@ -314,7 +329,15 @@ impl<O: Output> Actor<O> {
             Command::SetLatency(ms) => {
                 self.latency_ms = ms;
                 // Reaplicăm linia de timp, ca diferența să se vadă imediat.
-                self.last_drift_check = Instant::now() - DRIFT_INTERVAL;
+                self.last_drift_check = Instant::now() - LOW_POWER_DRIFT_INTERVAL;
+            }
+            Command::SetLowPower(on) => {
+                self.low_power = on;
+                if !on {
+                    // Fereastra a revenit: îi spunem imediat unde suntem.
+                    self.emit_state();
+                    self.emit_position();
+                }
             }
             Command::SetDriftConfig(c) => self.drift.set_config(c),
             Command::Clicks {
@@ -468,7 +491,12 @@ impl<O: Output> Actor<O> {
             return;
         }
         let now = Instant::now();
-        if now.duration_since(self.last_drift_check) < DRIFT_INTERVAL {
+        let interval = if self.low_power && self.rate == 1.0 {
+            LOW_POWER_DRIFT_INTERVAL
+        } else {
+            DRIFT_INTERVAL
+        };
+        if now.duration_since(self.last_drift_check) < interval {
             return;
         }
         self.last_drift_check = now;
@@ -516,7 +544,7 @@ impl<O: Output> Actor<O> {
             let id = self.queue[i].id;
             self.emit(AudioEvent::TrackEnded { track_id: id });
             self.advance_from(i + 1);
-        } else if self.last_position_sent.elapsed() >= POSITION_INTERVAL {
+        } else if !self.low_power && self.last_position_sent.elapsed() >= POSITION_INTERVAL {
             self.emit_position();
         }
     }
@@ -743,6 +771,38 @@ mod tests {
         h.send(Command::Stop);
         assert_eq!(next_state(&rx), PlayerState::Idle);
         assert!(fake.0.lock().unwrap().loaded.is_none());
+    }
+
+    #[test]
+    fn modul_economic_tace_dar_schimba_piesa() {
+        let (h, rx, fake) = start();
+        let (a, b) = (item("a"), item("b"));
+        h.send(Command::PlayQueue {
+            items: vec![a.clone(), b.clone()],
+            start: 0,
+        });
+        assert_eq!(next_state(&rx), playing(&a));
+        h.send(Command::SetLowPower(true));
+        // Golim ce era deja pe drum, apoi nu mai are voie să vină nimic.
+        while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
+        assert!(
+            rx.recv_timeout(Duration::from_millis(700)).is_err(),
+            "fără poziție cât e ascuns"
+        );
+
+        fake.0.lock().unwrap().finished = true;
+        let event = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(event, AudioEvent::TrackEnded { track_id: a.id });
+        assert_eq!(next_state(&rx), playing(&b));
+
+        // La revenire primim imediat starea și poziția.
+        while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
+        h.send(Command::SetLowPower(false));
+        assert_eq!(next_state(&rx), playing(&b));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Ok(AudioEvent::Position { .. })
+        ));
     }
 
     #[test]
