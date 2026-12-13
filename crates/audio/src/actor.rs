@@ -2,7 +2,7 @@
 
 use crate::{Output, PlayerState};
 use natrix_core::TrackId;
-use natrix_sync::{Correction, DriftConfig, DriftController};
+use natrix_sync::{Correction, DriftConfig, DriftController, low_power};
 use serde::Serialize;
 
 use std::path::PathBuf;
@@ -18,11 +18,6 @@ const SEEK_TOLERANCE: Duration = Duration::from_millis(40);
 
 /// Cât de des verificăm drift-ul în redarea sincronizată.
 const DRIFT_INTERVAL: Duration = Duration::from_millis(500);
-
-/// În modul economic (fereastra ascunsă, de obicei în timpul unui joc):
-/// verificări mai rare. O corecție începută continuă însă la ritmul normal,
-/// ca viteza să nu rămână schimbată prea mult.
-const LOW_POWER_DRIFT_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Cât de des se trezește actorul fără comenzi. Comenzile programate și cele
 /// din canal îl trezesc oricum exact la timp, în ambele moduri.
@@ -329,7 +324,7 @@ impl<O: Output> Actor<O> {
             Command::SetLatency(ms) => {
                 self.latency_ms = ms;
                 // Reaplicăm linia de timp, ca diferența să se vadă imediat.
-                self.last_drift_check = Instant::now() - LOW_POWER_DRIFT_INTERVAL;
+                self.last_drift_check = Instant::now() - low_power::DRIFT_INTERVAL;
             }
             Command::SetLowPower(on) => {
                 self.low_power = on;
@@ -491,8 +486,10 @@ impl<O: Output> Actor<O> {
             return;
         }
         let now = Instant::now();
+        // În modul economic verificăm mai rar, dar o corecție începută continuă
+        // la ritmul normal, ca viteza să nu rămână schimbată prea mult.
         let interval = if self.low_power && self.rate == 1.0 {
-            LOW_POWER_DRIFT_INTERVAL
+            low_power::DRIFT_INTERVAL
         } else {
             DRIFT_INTERVAL
         };

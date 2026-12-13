@@ -5,7 +5,7 @@ use crate::{
 };
 use futures_util::{SinkExt, StreamExt};
 use natrix_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
-use natrix_sync::Sample;
+use natrix_sync::{Sample, low_power};
 use rand::RngExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -18,10 +18,6 @@ const BACKOFF_START: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 /// Dacă un Ping rămâne fără răspuns atât timp, considerăm conexiunea moartă.
 const PONG_TIMEOUT: Duration = Duration::from_secs(8);
-/// Pauza dintre ping-uri în modul economic, după ce ceasul e stabil (altfel o
-/// decide `ClockSync`: 1–10 s). Estimarea rămâne bună: într-un minut, ceasurile
-/// se depărtează cu câteva ms.
-const LOW_POWER_PING: Duration = Duration::from_secs(20);
 
 /// Cum s-a terminat o sesiune.
 enum SessionEnd {
@@ -236,7 +232,7 @@ impl Client {
                         (clock.is_stable(), clock.next_ping_interval())
                     };
                     let low_power = self.shared.low_power.load(Ordering::Relaxed);
-                    next_ping = now + if stable && low_power { LOW_POWER_PING } else { interval };
+                    next_ping = now + if stable && low_power { low_power::PING_INTERVAL } else { interval };
                 }
                 _ = tokio::time::sleep_until(pong_deadline.unwrap_or(next_ping)), if pong_deadline.is_some() => {
                     return SessionEnd::Lost("serverul nu mai răspunde".into());

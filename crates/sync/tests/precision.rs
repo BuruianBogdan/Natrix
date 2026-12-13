@@ -17,7 +17,9 @@
 //! `cargo test -p natrix-sync --test precision -- --nocapture` afișează raportul.
 
 use natrix_protocol::{RoomPlayback, TrackId};
-use natrix_sync::{ClockSync, Correction, DriftConfig, DriftController, Sample, current_position};
+use natrix_sync::{
+    ClockSync, Correction, DriftConfig, DriftController, Sample, current_position, low_power,
+};
 
 /// Pasul simulării (ms de timp real).
 const DT: f64 = 5.0;
@@ -96,10 +98,11 @@ struct Client {
     rate: f64,
     last_check: f64,
     seeks: u32,
+    low_power: bool,
 }
 
 impl Client {
-    fn new(p: Profile, seed: u64) -> Self {
+    fn new(p: Profile, seed: u64, low_power: bool) -> Self {
         Self {
             p,
             rng: Rng(seed),
@@ -116,6 +119,7 @@ impl Client {
             rate: 1.0,
             last_check: 0.0,
             seeks: 0,
+            low_power,
         }
     }
 
@@ -136,7 +140,12 @@ impl Client {
             t3: self.local(t + up + processing + down) as u64,
         };
         self.clock.add(sample);
-        self.next_ping_local = self.local(t) + self.clock.next_ping_interval().as_millis() as f64;
+        let interval = if self.low_power && self.clock.is_stable() {
+            low_power::PING_INTERVAL
+        } else {
+            self.clock.next_ping_interval()
+        };
+        self.next_ping_local = self.local(t) + interval.as_millis() as f64;
         // Ca în aplicație: dacă estimarea s-a mutat vizibil, reprogramăm ancora.
         let offset = self.clock.offset_ms();
         let moved =
@@ -202,7 +211,12 @@ impl Client {
             self.device_pos += DT * (1.0 + self.p.audio_ppm * 1e-6) * self.rate;
         }
         // Corecția de drift, la ~500 ms (pe ceasul local).
-        if self.playing && self.applied && local - self.last_check >= DRIFT_EVERY {
+        let every = if self.low_power && self.rate == 1.0 {
+            low_power::DRIFT_INTERVAL.as_millis() as f64
+        } else {
+            DRIFT_EVERY
+        };
+        if self.playing && self.applied && local - self.last_check >= every {
             self.last_check = local;
             let (a, at) = (self.anchor.as_ref().unwrap(), self.local_at.unwrap());
             let expected = a.position_ms as f64 + (local - at) + self.p.calibrated;
@@ -239,7 +253,7 @@ struct Report {
 
 /// Rulează scenariul complet cu pragurile date; `None` dezactivează corecția
 /// (pentru comparație).
-fn simulate(drift: Option<DriftConfig>) -> (Report, Vec<String>) {
+fn simulate(drift: Option<DriftConfig>, low_power: bool) -> (Report, Vec<String>) {
     let profiles = [
         Profile {
             name: "Ana (Wi-Fi, căști cu fir)",
@@ -288,7 +302,7 @@ fn simulate(drift: Option<DriftConfig>) -> (Report, Vec<String>) {
     let mut clients: Vec<Client> = profiles
         .into_iter()
         .enumerate()
-        .map(|(i, p)| Client::new(p, 0x1234_5678 + i as u64 * 7919))
+        .map(|(i, p)| Client::new(p, 0x1234_5678 + i as u64 * 7919, low_power))
         .collect();
     let config = drift.unwrap_or(DriftConfig {
         dead_zone_ms: f64::MAX,
@@ -415,12 +429,16 @@ fn simulate(drift: Option<DriftConfig>) -> (Report, Vec<String>) {
 
 #[test]
 fn trei_clienti_raman_sub_50_ms_unul_de_altul() {
-    let (with, log) = simulate(Some(DriftConfig::default()));
-    let (tight, _) = simulate(Some(DriftConfig {
-        dead_zone_ms: 15.0,
-        ..DriftConfig::default()
-    }));
-    let (without, _) = simulate(None);
+    let (with, log) = simulate(Some(DriftConfig::default()), false);
+    let (low, _) = simulate(Some(DriftConfig::default()), true);
+    let (tight, _) = simulate(
+        Some(DriftConfig {
+            dead_zone_ms: 15.0,
+            ..DriftConfig::default()
+        }),
+        false,
+    );
+    let (without, _) = simulate(None, false);
     eprintln!("\n--- Simulare: 3 clienți, 10 minute ---");
     for l in &log {
         eprintln!("{l}");
@@ -433,6 +451,7 @@ fn trei_clienti_raman_sub_50_ms_unul_de_altul() {
     };
     eprintln!();
     line("Corecție, prag 30 ms (implicit):", &with);
+    line("La fel, în modul economic:", &low);
     line("Corecție, prag 15 ms:", &tight);
     line("Fără corecție de drift:", &without);
     // Ținta din plan: sub 50 ms între oricare doi clienți.
@@ -440,6 +459,11 @@ fn trei_clienti_raman_sub_50_ms_unul_de_altul() {
         with.max < 50.0,
         "diferența maximă {:.1} ms depășește 50 ms",
         with.max
+    );
+    assert!(
+        low.max < 50.0,
+        "în modul economic diferența maximă e {:.1} ms",
+        low.max
     );
     assert!(without.max > with.max, "corecția chiar ajută");
 }
