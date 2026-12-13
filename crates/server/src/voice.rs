@@ -37,7 +37,7 @@ const TOKEN_TTL: Duration = Duration::from_secs(20);
 /// Cât are un client la dispoziție să se autentifice după conectare.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fără niciun pachet (nici keep-alive) atât timp, conexiunea e moartă.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(6);
 /// Vocea înseamnă 50 de pachete/s; lăsăm loc pentru rafale după un blocaj.
 const MAX_PACKETS_PER_SEC: f64 = 100.0;
 const BURST: f64 = 50.0;

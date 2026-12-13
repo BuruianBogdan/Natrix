@@ -492,9 +492,10 @@ mod tests {
         all.extend(back);
         // Fără pocnituri: pasul dintre două cadre rămâne minuscul.
         let jump = all
-            .chunks_exact(2)
-            .zip(all.chunks_exact(2).skip(1))
-            .map(|(a, b)| (a[0] - b[0]).abs())
+            .iter()
+            .step_by(2)
+            .zip(all.iter().step_by(2).skip(1))
+            .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
         assert!(jump < 0.001, "salt de {jump}");
     }

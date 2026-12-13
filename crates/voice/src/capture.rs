@@ -10,10 +10,12 @@
 //! (resampling, Opus) se face pe firul nostru.
 
 use crate::controls::VoiceControls;
+use crate::process::Processor;
 use crate::resample::Resampler;
 use crate::transmit::Transmitter;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SizedSample};
+use natrix_audio::VoiceBus;
 use natrix_protocol::voice::{VOICE_FRAME, VOICE_RATE};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -88,16 +90,22 @@ impl Capture {
         input: InputChoice,
         bitrate: i32,
         controls: Arc<VoiceControls>,
+        bus: VoiceBus,
         sink: CaptureSink,
+        testing: bool,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
-        let transmitter = Transmitter::new(bitrate)?;
+        let mut transmitter = Transmitter::new(bitrate)?;
+        if testing {
+            transmitter = transmitter.for_test();
+        }
         std::thread::Builder::new()
             .name("natrix-voice-mic".into())
             .spawn(move || {
                 let mut worker = Worker {
                     transmitter,
+                    processor: Processor::new(bus),
                     controls,
                     sink,
                     stop: stopped,
@@ -115,6 +123,7 @@ impl Capture {
 
 struct Worker {
     transmitter: Transmitter,
+    processor: Processor,
     controls: Arc<VoiceControls>,
     sink: CaptureSink,
     stop: Arc<AtomicBool>,
@@ -128,7 +137,8 @@ impl Worker {
         self.stop.load(Relaxed)
     }
 
-    fn frame(&mut self, pcm: &[f32]) {
+    fn frame(&mut self, pcm: &mut [f32; VOICE_FRAME]) {
+        self.processor.process(pcm, &self.controls);
         let changed = self
             .transmitter
             .frame(pcm, &self.controls, &mut *self.sink.packet);
@@ -149,14 +159,18 @@ impl Worker {
             // Ca la un microfon real, cadrul e gata abia după ce a trecut.
             next += Duration::from_millis(20);
             std::thread::sleep(next.saturating_duration_since(Instant::now()));
-            self.frame(&pcm);
+            self.frame(&mut pcm);
         }
     }
 
     fn run_system(&mut self, name: Option<&str>) {
         while !self.stopped() {
             let reason = match self.session(name) {
-                Ok(()) => return,
+                Ok(End::Stopped) => return,
+                Ok(End::Switch) => {
+                    tracing::info!("trec pe alt microfon");
+                    continue;
+                }
                 Err(e) => e,
             };
             tracing::warn!("microfonul: {reason}");
@@ -164,6 +178,7 @@ impl Worker {
             if self.controls.transmitting() {
                 (self.sink.speaking)(false);
             }
+            self.transmitter.interrupt();
             self.controls.reset_meter();
             (self.sink.error)(Some(reason));
             let retry = Instant::now() + REOPEN_DELAY;
@@ -174,19 +189,32 @@ impl Worker {
     }
 
     /// De la deschiderea microfonului până la oprire (`Ok`) sau defectare.
-    fn session(&mut self, name: Option<&str>) -> Result<(), String> {
+    fn session(&mut self, name: Option<&str>) -> Result<End, String> {
         let mic = open(name)?;
         let mut rx = mic.samples;
         let mut resampler = Resampler::new(mic.rate, VOICE_RATE)?;
         let mut raw: Vec<f32> = Vec::with_capacity(mic.rate as usize / 10);
         let mut pcm: Vec<f32> = Vec::with_capacity(VOICE_FRAME * 8);
         let mut first = true;
+        let mut last_samples = Instant::now();
+        let mut next_check = Instant::now() + DEVICE_CHECK;
         while !self.stopped() {
             if mic.failed.load(Relaxed) {
                 return Err("microfonul s-a deconectat".into());
             }
+            let now = Instant::now();
+            if now >= next_check {
+                next_check = now + DEVICE_CHECK;
+                if should_switch(name, &mic.name) {
+                    return Ok(End::Switch);
+                }
+            }
             let n = rx.slots();
+            if n == 0 && now - last_samples > STALL {
+                return Err("microfonul nu mai trimite sunet".into());
+            }
             if n > 0 {
+                last_samples = now;
                 if first {
                     first = false;
                     (self.sink.error)(None);
@@ -204,7 +232,7 @@ impl Worker {
                     // Copiem cadrul pe stivă ca să putem chema `self.frame`.
                     let mut frame = [0.0; VOICE_FRAME];
                     frame.copy_from_slice(&pcm[used..used + VOICE_FRAME]);
-                    self.frame(&frame);
+                    self.frame(&mut frame);
                     used += VOICE_FRAME;
                 }
                 pcm.drain(..used);
@@ -214,7 +242,37 @@ impl Worker {
             let missing = (VOICE_FRAME - pcm.len()) as u64 * 1_000_000 / u64::from(VOICE_RATE);
             std::thread::sleep(Duration::from_micros(missing.clamp(2_000, 20_000)));
         }
-        Ok(())
+        Ok(End::Stopped)
+    }
+}
+
+/// De ce s-a terminat o sesiune de captură fără eroare.
+enum End {
+    Stopped,
+    /// Trebuie deschis alt microfon (vezi `should_switch`).
+    Switch,
+}
+
+/// Cât de des verificăm dacă s-a schimbat microfonul potrivit.
+const DEVICE_CHECK: Duration = Duration::from_secs(2);
+/// Fără niciun eșantion atâta timp (ex. după sleep), redeschidem microfonul.
+const STALL: Duration = Duration::from_secs(5);
+
+fn device_name(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|d| d.name().to_string())
+}
+
+/// Căști conectate sau scoase: trebuie alt microfon decât cel deschis?
+/// - fără preferință, urmăm microfonul implicit al sistemului;
+/// - cu preferință, dacă folosim altul pentru că lipsea, îl așteptăm să revină.
+fn should_switch(wanted: Option<&str>, opened: &str) -> bool {
+    match wanted {
+        Some(w) if w == opened => false,
+        Some(w) if input_devices().iter().any(|d| d == w) => true,
+        _ => cpal::default_host()
+            .default_input_device()
+            .and_then(|d| device_name(&d))
+            .is_some_and(|d| d != opened),
     }
 }
 
@@ -223,6 +281,7 @@ struct Mic {
     _stream: cpal::Stream,
     samples: rtrb::Consumer<f32>,
     rate: u32,
+    name: String,
     failed: Arc<AtomicBool>,
 }
 
@@ -259,6 +318,7 @@ fn open(name: Option<&str>) -> Result<Mic, String> {
         _stream: stream,
         samples,
         rate,
+        name: device_name(&device).unwrap_or_default(),
         failed,
     })
 }

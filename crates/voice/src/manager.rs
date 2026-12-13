@@ -6,11 +6,14 @@
 use crate::capture::{Capture, CaptureSink, InputChoice};
 use crate::codec::DEFAULT_BITRATE;
 use crate::controls::{VoiceControls, VoiceMode};
-use crate::playout::{self, PlayoutStats};
+use crate::mic_test::{MicTest, TestState};
+use crate::playout::{self, Arrival, PlayoutControls, PlayoutStats};
 use crate::transport::{self, Ticket};
-use natrix_audio::VoiceBus;
-use natrix_protocol::{ClientMessage, ErrorCode, ServerMessage};
+use natrix_audio::{VoiceBus, VoiceMix};
+use natrix_protocol::{ClientMessage, DeviceId, ErrorCode, ServerMessage};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -26,12 +29,18 @@ pub enum VoiceState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VoiceStatus {
     pub state: VoiceState,
+    /// Microfon oprit de utilizator.
     pub muted: bool,
+    /// Nu auzim pe nimeni (și nici nu vorbim).
+    pub deafened: bool,
     pub mode: VoiceMode,
     /// De ce nu merge conexiunea de voce.
     pub error: Option<String>,
     /// De ce nu merge microfonul (îi auzim pe ceilalți și așa).
     pub mic_error: Option<String>,
+    /// Testul de microfon (înregistrare + redare locală).
+    pub test: TestState,
+    pub test_error: Option<String>,
 }
 
 /// Cifrele conexiunii, de la ultima intrare în voce.
@@ -69,7 +78,13 @@ pub struct VoiceConfig {
 enum Event {
     Join,
     Leave,
-    SetMuted(bool),
+    /// S-a schimbat mutul sau deafen-ul: anunțăm camera și interfața.
+    MuteChanged,
+    SetVolumes(HashMap<DeviceId, f32>),
+    TestStart,
+    /// Opritul din buton sau sfârșitul timpului (`Some(id)`).
+    TestRecorded(Option<u16>),
+    TestPlayed(u16),
     SetInput(InputChoice),
     SetServer(String),
     Server(ServerMessage),
@@ -82,9 +97,11 @@ enum Event {
 }
 
 struct Shared {
+    duck: Arc<VoiceMix>,
     controls: Arc<VoiceControls>,
     status: Mutex<VoiceStatus>,
     playout: Arc<Mutex<PlayoutStats>>,
+    playout_controls: Arc<PlayoutControls>,
     conn: Mutex<Option<quinn::Connection>>,
 }
 
@@ -100,15 +117,20 @@ impl Voice {
         let (tx, rx) = mpsc::unbounded_channel();
         let controls = Arc::new(VoiceControls::default());
         let shared = Arc::new(Shared {
+            duck: Arc::clone(config.bus.mix()),
             status: Mutex::new(VoiceStatus {
                 state: VoiceState::Off,
                 muted: false,
+                deafened: false,
                 mode: controls.mode(),
                 error: None,
                 mic_error: None,
+                test: TestState::Off,
+                test_error: None,
             }),
             controls,
             playout: Arc::default(),
+            playout_controls: Arc::default(),
             conn: Mutex::new(None),
         });
         let actor = Actor {
@@ -122,6 +144,10 @@ impl Voice {
             retry_at: None,
             backoff: RETRY_START,
             session: None,
+            speakers: HashMap::new(),
+            volumes: HashMap::new(),
+            test: None,
+            next_test: 0,
         };
         tokio::spawn(actor.run(rx));
         Self { events: tx, shared }
@@ -140,10 +166,51 @@ impl Voice {
         self.post(Event::Leave);
     }
 
+    /// Pornirea microfonului anulează și deafen-ul (altfel n-ar avea efect).
     pub fn set_muted(&self, muted: bool) {
-        // Microfonul se taie imediat, nu când ajunge comanda la actor.
+        self.update_mute(|s| {
+            s.muted = muted;
+            s.deafened &= muted;
+        });
+    }
+
+    /// „Deafen": nu mai auzi pe nimeni și nu te mai aude nimeni. La oprire,
+    /// microfonul revine cum era înainte.
+    pub fn set_deafened(&self, deafened: bool) {
+        self.update_mute(|s| s.deafened = deafened);
+    }
+
+    fn update_mute(&self, f: impl FnOnce(&mut VoiceStatus)) {
+        let (muted, deafened) = {
+            let mut s = self.shared.status.lock().unwrap();
+            f(&mut s);
+            (s.muted || s.deafened, s.deafened)
+        };
+        // Se aplică imediat, nu când ajunge comanda la actor.
         self.shared.controls.set_muted(muted);
-        self.post(Event::SetMuted(muted));
+        self.shared.playout_controls.set_deafened(deafened);
+        self.post(Event::MuteChanged);
+    }
+
+    /// Volumul fiecărui prieten, după ID-ul dispozitivului (1 = normal, max. 2).
+    pub fn set_volumes(&self, volumes: HashMap<DeviceId, f32>) {
+        self.post(Event::SetVolumes(volumes));
+    }
+
+    /// Cu câți dB scade muzica atunci când vorbește cineva (0 = deloc).
+    pub fn set_duck_db(&self, db: f32) {
+        self.shared.duck.set_duck_db(db);
+    }
+
+    /// Test de microfon: înregistrează câteva secunde, apoi le redă exact cum
+    /// le-ar auzi prietenii (prelucrare + Opus). Nimic nu pleacă în cameră.
+    pub fn start_test(&self) {
+        self.post(Event::TestStart);
+    }
+
+    /// Încheie înregistrarea mai devreme (sau oprește redarea testului).
+    pub fn stop_test(&self) {
+        self.post(Event::TestRecorded(None));
     }
 
     pub fn set_mode(&self, mode: VoiceMode) {
@@ -153,10 +220,6 @@ impl Voice {
 
     pub fn set_ptt_pressed(&self, pressed: bool) {
         self.shared.controls.set_ptt_pressed(pressed);
-    }
-
-    pub fn set_threshold_db(&self, db: f32) {
-        self.shared.controls.set_threshold_db(db);
     }
 
     /// Schimbă microfonul (imediat, dacă suntem în voce).
@@ -176,6 +239,8 @@ impl Voice {
             ServerMessage::RoomJoined { .. }
                 | ServerMessage::RoomLeft
                 | ServerMessage::VoiceToken { .. }
+                | ServerMessage::VoiceJoined { .. }
+                | ServerMessage::VoiceLeft { .. }
                 | ServerMessage::Error { .. }
         ) {
             self.post(Event::Server(msg.clone()));
@@ -220,6 +285,8 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
 struct Session {
     conn: quinn::Connection,
     capture: Option<Capture>,
+    /// Spre firul de redare (și testul de microfon redă tot pe aici).
+    packets: Sender<Arrival>,
 }
 
 impl Drop for Session {
@@ -241,6 +308,11 @@ struct Actor {
     retry_at: Option<Instant>,
     backoff: Duration,
     session: Option<Session>,
+    /// Cine e în voce: dispozitiv → ID-ul din pachete.
+    speakers: HashMap<DeviceId, u16>,
+    volumes: HashMap<DeviceId, f32>,
+    test: Option<MicTest>,
+    next_test: u16,
 }
 
 impl Actor {
@@ -277,10 +349,22 @@ impl Actor {
                     (self.config.send)(ClientMessage::VoiceLeave);
                 }
             }
-            Event::SetMuted(muted) => {
-                self.status(|s| s.muted = muted);
+            Event::MuteChanged => {
+                self.status(|_| {});
                 if self.session.is_some() {
+                    let muted = self.shared.controls.muted();
                     (self.config.send)(ClientMessage::MuteChanged { muted });
+                }
+            }
+            Event::SetVolumes(volumes) => {
+                self.volumes = volumes;
+                self.apply_volumes();
+            }
+            Event::TestStart => self.test_start(),
+            Event::TestRecorded(id) => self.test_recorded(id),
+            Event::TestPlayed(id) => {
+                if self.test.as_ref().is_some_and(|t| t.id() == id) {
+                    self.test_end(None);
                 }
             }
             Event::SetInput(input) => {
@@ -315,12 +399,24 @@ impl Actor {
     fn on_server(&mut self, msg: ServerMessage) {
         match msg {
             // Și după o reconectare: serverul ne-a scos din voce cât am lipsit.
-            ServerMessage::RoomJoined { .. } => {
+            ServerMessage::RoomJoined { voice, .. } => {
+                self.speakers = voice
+                    .into_iter()
+                    .map(|v| (v.device_id, v.speaker_id))
+                    .collect();
+                self.apply_volumes();
                 self.in_room = true;
                 if self.wanted {
                     self.backoff = RETRY_START;
                     self.request();
                 }
+            }
+            ServerMessage::VoiceJoined { member } => {
+                self.speakers.insert(member.device_id, member.speaker_id);
+                self.apply_volumes();
+            }
+            ServerMessage::VoiceLeft { device_id, .. } => {
+                self.speakers.remove(&device_id);
             }
             ServerMessage::RoomLeft => {
                 self.in_room = false;
@@ -400,13 +496,116 @@ impl Actor {
         *self.shared.conn.lock().unwrap() = None;
     }
 
+    /// Volumele sunt salvate per prieten; redarea le vrea per ID din pachete.
+    fn apply_volumes(&self) {
+        let volumes = self
+            .speakers
+            .iter()
+            .filter_map(|(device, &id)| self.volumes.get(device).map(|&v| (id, v)))
+            .collect();
+        self.shared.playout_controls.set_volumes(volumes);
+    }
+
+    fn test_start(&mut self) {
+        if self.test.is_some() {
+            return;
+        }
+        // Cât durează testul, camera nu ne aude.
+        if let Some(session) = &mut self.session
+            && session.capture.take().is_some()
+        {
+            (self.config.send)(ClientMessage::SpeakingChanged { speaking: false });
+        }
+        let id = playout::TEST_SPEAKERS + self.next_test % 0xFF;
+        self.next_test += 1;
+        let (timer, mic) = (self.events.clone(), self.events.clone());
+        let epoch = self.epoch;
+        let test = MicTest::record(
+            id,
+            self.config.input.clone(),
+            Arc::clone(&self.shared.controls),
+            self.config.bus.clone(),
+            Box::new(move |e| {
+                if let Some(tx) = mic.upgrade() {
+                    let _ = tx.send(Event::Mic(epoch, e));
+                }
+            }),
+            move || {
+                if let Some(tx) = timer.upgrade() {
+                    let _ = tx.send(Event::TestRecorded(Some(id)));
+                }
+            },
+        );
+        match test {
+            Ok(test) => {
+                self.test = Some(test);
+                self.status(|s| {
+                    s.test = TestState::Recording;
+                    s.test_error = None;
+                });
+            }
+            Err(e) => self.test_end(Some(e)),
+        }
+    }
+
+    fn test_recorded(&mut self, id: Option<u16>) {
+        let Some(test) = &mut self.test else { return };
+        if id.is_some_and(|id| id != test.id()) {
+            return; // cronometrul unui test vechi
+        }
+        if test.is_playing() {
+            if id.is_none() {
+                self.test_end(None); // oprit din buton în timpul redării
+            }
+            return;
+        }
+        let sender = match &self.session {
+            Some(s) => Ok(s.packets.clone()),
+            None => playout::start(
+                self.config.bus.clone(),
+                Arc::clone(&self.shared.playout_controls),
+                Arc::clone(&self.shared.playout),
+            ),
+        };
+        let (events, id) = (self.events.clone(), test.id());
+        let result = sender.and_then(|tx| {
+            test.play(tx, move || {
+                if let Some(tx) = events.upgrade() {
+                    let _ = tx.send(Event::TestPlayed(id));
+                }
+            })
+        });
+        match result {
+            Ok(()) => self.status(|s| s.test = TestState::Playing),
+            Err(e) => self.test_end(Some(e)),
+        }
+    }
+
+    fn test_end(&mut self, error: Option<String>) {
+        self.test = None;
+        self.status(|s| {
+            s.test = TestState::Off;
+            s.test_error = error;
+        });
+        if self.session.as_ref().is_some_and(|s| s.capture.is_none()) {
+            self.start_capture();
+        }
+    }
+
     fn connected(&mut self, conn: quinn::Connection) {
+        if self.test.is_some() {
+            self.test_end(None);
+        }
         *self.shared.playout.lock().unwrap() = PlayoutStats::default();
-        let packets =
-            match playout::start(self.config.bus.clone(), Arc::clone(&self.shared.playout)) {
-                Ok(tx) => tx,
-                Err(e) => return self.off(Some(e)),
-            };
+        let packets = match playout::start(
+            self.config.bus.clone(),
+            Arc::clone(&self.shared.playout_controls),
+            Arc::clone(&self.shared.playout),
+        ) {
+            Ok(tx) => tx,
+            Err(e) => return self.off(Some(e)),
+        };
+        let test_packets = packets.clone();
         // Recepția: datagrame → firul de redare.
         let (events, epoch, c) = (self.events.clone(), self.epoch, conn.clone());
         tokio::spawn(async move {
@@ -428,6 +627,7 @@ impl Actor {
         self.session = Some(Session {
             conn,
             capture: None,
+            packets: test_packets,
         });
         self.backoff = RETRY_START;
         self.status(|s| {
@@ -454,6 +654,7 @@ impl Actor {
             self.config.input.clone(),
             DEFAULT_BITRATE,
             Arc::clone(&self.shared.controls),
+            self.config.bus.clone(),
             CaptureSink {
                 packet: Box::new(move |p| {
                     // Nu așteaptă: pune pachetul în coada quinn. Dacă a căzut
@@ -471,6 +672,7 @@ impl Actor {
                     }
                 }),
             },
+            false,
         );
         match result {
             Ok(c) => session.capture = Some(c),

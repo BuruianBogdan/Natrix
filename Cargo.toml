@@ -58,6 +58,9 @@ opus = "0.4"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 ring = "0.17"
+# Prelucrarea microfonului, ambele în Rust pur: RNNoise și AEC3 (WebRTC).
+nnnoiseless = { version = "0.5", default-features = false }
+sonora = "0.3"
 bytes = "1"
 
 # Profil de release optimizat pentru binar mic (recomandat de Tauri).

@@ -3,6 +3,7 @@
 
 use crate::codec::VoiceEncoder;
 use crate::controls::{SILENCE_DB, VoiceControls, VoiceMode};
+use crate::process::Agc;
 use natrix_protocol::voice::{VOICE_FRAME, VOICE_HEADER, VOICE_MAX_PACKET};
 
 /// Cât mai transmitem după ce nivelul scade sub prag (nu tăiem finalul
@@ -27,14 +28,14 @@ struct Gate {
 }
 
 impl Gate {
-    fn update(&mut self, level: f32, c: &VoiceControls) -> bool {
-        if c.muted() {
+    fn update(&mut self, level: f32, c: &VoiceControls, testing: bool) -> bool {
+        if c.muted() && !testing {
             // Mut înseamnă mut: imediat, fără coadă.
             *self = Self::default();
             return false;
         }
         let (active, hold) = match c.mode() {
-            VoiceMode::Ptt => (c.ptt_pressed(), PTT_RELEASE),
+            VoiceMode::Ptt => (c.ptt_pressed() || testing, PTT_RELEASE),
             VoiceMode::Vad => {
                 let margin = if self.open { HYSTERESIS_DB } else { 0.0 };
                 (level > c.threshold_db() - margin, VAD_HANGOVER)
@@ -54,7 +55,10 @@ impl Gate {
 pub struct Transmitter {
     encoder: VoiceEncoder,
     gate: Gate,
+    agc: Agc,
     was_open: bool,
+    /// Testul de microfon: ignoră mutul și tasta PTT (nu se trimite nimic).
+    testing: bool,
     /// Cadrul dinainte: îl trimitem și pe el când se deschide poarta, ca să
     /// nu se piardă prima consoană.
     previous: Vec<f32>,
@@ -70,12 +74,22 @@ impl Transmitter {
         Ok(Self {
             encoder: VoiceEncoder::new(bitrate)?,
             gate: Gate::default(),
+            agc: Agc::default(),
             was_open: false,
+            testing: false,
             previous: vec![0.0; VOICE_FRAME],
             seq: 0,
             timestamp: VOICE_FRAME as u32,
             packet: [0; VOICE_MAX_PACKET],
         })
+    }
+
+    /// Pentru testul de microfon. E al transmițătorului, nu o comandă comună:
+    /// altfel captura veche, care tocmai se oprește, ar putea trimite camerei
+    /// un cadru deși ești pe mut.
+    pub fn for_test(mut self) -> Self {
+        self.testing = true;
+        self
     }
 
     /// Procesează 20 ms de la microfon; `send` primește pachetele gata făcute.
@@ -88,7 +102,7 @@ impl Transmitter {
     ) -> Option<bool> {
         let level = level_db(pcm);
         controls.set_level_db(level);
-        let open = self.gate.update(level, controls);
+        let open = self.gate.update(level, controls, self.testing);
         controls.set_transmitting(open);
         let changed = open != self.was_open;
         self.was_open = open;
@@ -97,19 +111,34 @@ impl Transmitter {
         if open {
             if changed {
                 self.encoder.reset();
-                let previous = std::mem::take(&mut self.previous);
+                let mut previous = std::mem::take(&mut self.previous);
                 let before = self.timestamp.wrapping_sub(VOICE_FRAME as u32);
-                self.encode(&previous, before, send);
+                self.encode(&mut previous, before, controls, send);
                 self.previous = previous;
             }
-            self.encode(pcm, self.timestamp, send);
+            let mut frame = [0.0; VOICE_FRAME];
+            frame.copy_from_slice(pcm);
+            self.encode(&mut frame, self.timestamp, controls, send);
         }
         self.previous.copy_from_slice(pcm);
         self.timestamp = self.timestamp.wrapping_add(VOICE_FRAME as u32);
         changed.then_some(open)
     }
 
-    fn encode(&mut self, pcm: &[f32], timestamp: u32, send: &mut dyn FnMut(&[u8])) {
+    /// Microfonul s-a întrerupt: fraza curentă s-a terminat.
+    pub fn interrupt(&mut self) {
+        self.gate = Gate::default();
+        self.was_open = false;
+    }
+
+    fn encode(
+        &mut self,
+        pcm: &mut [f32],
+        timestamp: u32,
+        controls: &VoiceControls,
+        send: &mut dyn FnMut(&[u8]),
+    ) {
+        self.agc.process(pcm, controls.agc());
         let Some(n) = self.encoder.encode(pcm, &mut self.packet[VOICE_HEADER..]) else {
             return; // DTX: liniște
         };

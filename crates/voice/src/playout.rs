@@ -8,13 +8,45 @@
 
 use crate::codec::VoiceDecoder;
 use crate::jitter::{JitterBuffer, JitterStats, Playout};
+use crate::process::soft_clip;
 use crate::resample::Resampler;
 use natrix_audio::{VoiceBus, VoiceSink};
 use natrix_protocol::voice::{VOICE_FRAME, VOICE_RATE, VoicePacket};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// După ultimul cadru cu voce, atâta mai ținem muzica jos (ducking), ca să nu
+/// urce și să coboare între cuvinte.
+const DUCK_HOLD: Duration = Duration::from_millis(250);
+/// Limita volumului per persoană (2 = de două ori mai tare).
+pub const MAX_VOLUME: f32 = 2.0;
+/// ID-urile de aici în sus sunt ale testului de microfon (serverul le dă pe
+/// cele mici, în ordine). Testul se aude și când ești pe „deafen".
+pub const TEST_SPEAKERS: u16 = 0xFF00;
+
+/// Ce poate schimba utilizatorul la redare, oricând. (Firul de redare a vocii
+/// nu e callback-ul audio, deci un mutex ținut o clipă e în regulă aici.)
+#[derive(Default)]
+pub struct PlayoutControls {
+    /// „Deafen": nu auzim pe nimeni.
+    deafened: AtomicBool,
+    /// Volumul per vorbitor (după ID-ul din pachete); lipsă = 1.
+    volumes: Mutex<HashMap<u16, f32>>,
+}
+
+impl PlayoutControls {
+    pub fn set_deafened(&self, deafened: bool) {
+        self.deafened.store(deafened, Ordering::Relaxed);
+    }
+
+    /// Înlocuiește toate volumele.
+    pub fn set_volumes(&self, volumes: HashMap<u16, f32>) {
+        *self.volumes.lock().unwrap() = volumes;
+    }
+}
 
 /// Cât audio ținem minim în ring-ul mixerului (ms).
 const MIN_QUEUED_MS: u32 = 20;
@@ -37,11 +69,15 @@ pub type Arrival = (bytes::Bytes, Instant);
 
 /// Pornește firul de redare. Se oprește singur când toate capetele `Sender`
 /// au fost distruse.
-pub fn start(bus: VoiceBus, stats: Arc<Mutex<PlayoutStats>>) -> Result<Sender<Arrival>, String> {
+pub fn start(
+    bus: VoiceBus,
+    controls: Arc<PlayoutControls>,
+    stats: Arc<Mutex<PlayoutStats>>,
+) -> Result<Sender<Arrival>, String> {
     let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("natrix-voice-out".into())
-        .spawn(move || Player::new(bus, stats).run(&rx))
+        .spawn(move || Player::new(bus, controls, stats).run(&rx))
         .map_err(|e| format!("nu pot porni firul de redare a vocii: {e}"))?;
     Ok(tx)
 }
@@ -50,10 +86,15 @@ struct Speaker {
     jitter: JitterBuffer,
     decoder: VoiceDecoder,
     last_packet: Instant,
+    /// Volumul aplicat acum (trece lin la cel nou).
+    volume: f32,
 }
 
 struct Player {
     bus: VoiceBus,
+    controls: Arc<PlayoutControls>,
+    /// Până când ținem muzica jos.
+    duck_until: Instant,
     sink: Option<VoiceSink>,
     resampler: Option<Resampler>,
     speakers: HashMap<u16, Speaker>,
@@ -67,9 +108,11 @@ struct Player {
 }
 
 impl Player {
-    fn new(bus: VoiceBus, stats: Arc<Mutex<PlayoutStats>>) -> Self {
+    fn new(bus: VoiceBus, controls: Arc<PlayoutControls>, stats: Arc<Mutex<PlayoutStats>>) -> Self {
         Self {
             bus,
+            controls,
+            duck_until: Instant::now(),
             sink: None,
             resampler: None,
             speakers: HashMap::new(),
@@ -83,7 +126,8 @@ impl Player {
 
     fn run(&mut self, rx: &Receiver<Arrival>) {
         loop {
-            let idle = self.speakers.values().all(|s| s.jitter.is_idle());
+            let ducking = self.bus.mix().speaking();
+            let idle = !ducking && self.speakers.values().all(|s| s.jitter.is_idle());
             let received = if idle {
                 // Nimeni nu vorbește: dormim până la următorul pachet.
                 rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -102,6 +146,7 @@ impl Player {
             }
             self.refill();
         }
+        self.bus.mix().set_speaking(false);
         if let Some(sink) = self.sink.take() {
             self.bus.give_back(sink);
         }
@@ -131,6 +176,7 @@ impl Player {
                             jitter: JitterBuffer::default(),
                             decoder,
                             last_packet: *at,
+                            volume: 1.0,
                         },
                     );
                 }
@@ -202,17 +248,36 @@ impl Player {
         self.mix.fill(0.0);
         let now_ms = self.origin.elapsed().as_secs_f64() * 1_000.0;
         let mut pcm = [0.0f32; VOICE_FRAME];
-        for s in self.speakers.values_mut() {
+        let deafened = self.controls.deafened.load(Ordering::Relaxed);
+        let volumes = self.controls.volumes.lock().unwrap();
+        for (&id, s) in &mut self.speakers {
+            let target = if deafened && id < TEST_SPEAKERS {
+                0.0
+            } else {
+                volumes.get(&id).map_or(1.0, |v| v.clamp(0.0, MAX_VOLUME))
+            };
             match s.jitter.pop(now_ms) {
-                Playout::Packet(p) => s.decoder.decode(&p, &mut pcm),
+                Playout::Packet(p) => {
+                    s.decoder.decode(&p, &mut pcm);
+                    // Pe cine nu auzim nu are rost să dăm muzica mai încet.
+                    if target > 0.0 {
+                        self.duck_until = Instant::now() + DUCK_HOLD;
+                    }
+                }
                 Playout::Fec(next) => s.decoder.decode_fec(&next, &mut pcm),
                 Playout::Conceal | Playout::Gap => s.decoder.conceal(&mut pcm),
                 Playout::Silence => continue,
             }
+            let step = (target - s.volume) / VOICE_FRAME as f32;
             for (m, v) in self.mix.iter_mut().zip(&pcm) {
-                *m += v;
+                s.volume += step;
+                *m += v * s.volume;
             }
+            s.volume = target;
         }
+        drop(volumes);
+        let speaking = Instant::now() < self.duck_until;
+        self.bus.mix().set_speaking(speaking);
         for m in &mut self.mix {
             *m = soft_clip(*m);
         }
@@ -228,29 +293,5 @@ impl Player {
             total.buffer_ms = total.buffer_ms.max(s.jitter.target_ms());
         }
         *self.stats.lock().unwrap() = total;
-    }
-}
-
-/// Când vorbesc mai mulți deodată suma poate depăși 1,0: peste 0,7 o comprimăm
-/// lin, ca să nu pârâie.
-fn soft_clip(x: f32) -> f32 {
-    const KNEE: f32 = 0.7;
-    let a = x.abs();
-    if a <= KNEE {
-        return x;
-    }
-    let over = (a - KNEE) / (1.0 - KNEE);
-    (KNEE + (1.0 - KNEE) * over.tanh()).copysign(x)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn soft_clip_nu_depaseste_si_nu_schimba_nivelul_normal() {
-        assert_eq!(soft_clip(0.5), 0.5);
-        assert!(soft_clip(3.0) <= 1.0 && soft_clip(-3.0) >= -1.0);
-        assert!(soft_clip(0.9) > soft_clip(0.8));
     }
 }
