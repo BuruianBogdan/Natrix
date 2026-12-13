@@ -33,7 +33,10 @@ mod actor;
 pub mod native;
 
 pub use actor::{AudioEvent, AudioHandle, Command, QueueItem, Scheduled, SyncReport, spawn};
-pub use native::{DeviceChoice, NativeOutput, VoiceBus, VoiceSink, output_devices};
+pub use native::{
+    DEFAULT_DUCK_DB, DeviceChoice, EchoReference, NativeOutput, VoiceBus, VoiceMix, VoiceSink,
+    output_devices,
+};
 pub use natrix_sync::DriftConfig;
 
 use natrix_core::TrackId;

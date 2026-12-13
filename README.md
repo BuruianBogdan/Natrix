@@ -27,7 +27,10 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - **Corecția de drift:** la fiecare ~500 ms, playerul își compară poziția cu cea a camerei. Sub 30 ms nu face nimic. Între 30 și 500 ms ajustează ușor viteza (implicit maxim ±2%). Peste 500 ms face seek.
 - **Setări audio:** alegerea plăcii de sunet, plus un offset de latență per dispozitiv (pentru căștile Bluetooth care își raportează greșit întârzierea), cu un asistent de calibrare pe bază de metronom. Latența raportată de sistem se compensează automat.
 - **Motor audio propriu:** poziția vine din contorul de eșantioane redate de placa de sunet. Piesele din coada locală se leagă fără pauză (gapless). Pauza, play-ul și seek-ul se fac cu rampă de volum, fără pocnituri.
-- **Voce în cameră:** intri în voce cu un buton, vorbești prin activare vocală (prag reglabil) sau push-to-talk, îți poți opri microfonul și vezi cine vorbește. Codare Opus, transport criptat (QUIC), fără ca prietenii să-ți vadă IP-ul. Serverul doar retransmite pachetele, nu le decodează și nu le păstrează.
+- **Voce în cameră:** intri în voce cu un buton, vorbești prin activare vocală (prag reglabil) sau push-to-talk, îți poți opri microfonul sau tot sunetul (deafen), reglezi volumul fiecărui prieten și vezi cine vorbește. Codare Opus, transport criptat (QUIC), fără ca prietenii să-ți vadă IP-ul. Serverul doar retransmite pachetele, nu le decodează și nu le păstrează.
+- **Microfon curat:** filtru trece-sus, nivel reglat automat (AGC), suprimarea zgomotului (RNNoise) și, pentru cine ascultă din boxe, anularea ecoului. Testul de microfon te lasă să te auzi exact ca prietenii, fără să trimită nimic.
+- **Ducking:** când vorbește un prieten, muzica scade lin (implicit cu 12 dB, reglabil sau oprit) și revine după aceea.
+- **Robustețe:** vocea revine singură după o cădere de rețea, iar dacă scoți căștile, redarea și microfonul trec pe dispozitivul implicit și se întorc când le conectezi la loc.
 - **Ecran de Debug** (Ctrl/Cmd+Shift+D): cifrele vocii (lățime de bandă, jitter buffer, pachete refăcute), offset-ul ceasului, RTT, poziția așteptată și cea reală, drift-ul, corecția activă și versiunea stării.
 
 ## Stack
@@ -39,7 +42,7 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 | Interfață | Svelte 5 + TypeScript |
 | Bibliotecă locală | SQLite (`rusqlite`), tag-uri cu `lofty`, hash BLAKE3 |
 | Decodare | `symphonia` (mp3, flac, ogg/vorbis, wav, m4a/aac/alac) |
-| Voce | `opus` (libopus), `quinn` (datagrame QUIC), jitter buffer propriu |
+| Voce | `opus` (libopus), `quinn` (datagrame QUIC), jitter buffer propriu, `nnnoiseless` (zgomot), `sonora` (ecou, AEC3) |
 | Redare | motor propriu: `rubato` (resampling + viteză variabilă), `rtrb` (ring buffer lock-free), `cpal` (ieșire) |
 
 ## Structură
@@ -123,7 +126,7 @@ Serverul rulează pe calculatorul tău, iar prietenul ajunge la el printr-o reț
 3. Pornește serverul: `cargo run --release -p natrix-server`. Dacă sistemul întreabă, permite conexiunile de intrare. Se folosesc portul 8080 TCP (camere) și 8090 UDP (voce).
 4. Află-ți adresa: `tailscale ip -4` (sau din meniul Tailscale), ceva de forma `100.x.y.z`.
 5. Prietenul deschide Natrix → **Camere** → **Schimbă** (lângă adresa serverului) și scrie `100.x.y.z`. Tu rămâi pe `localhost`.
-6. Creezi o cameră, îi dai codul, apoi apăsați amândoi **Intră în voce**. Folosiți căști: nu există încă anularea ecoului.
+6. Creezi o cameră, îi dai codul, apoi apăsați amândoi **Intră în voice**. Folosiți căști; dacă asculți din boxe, pornește „Anulează ecoul” din Setări audio → Voce.
 
 La prima intrare în voce, sistemul cere acces la microfon. Pe macOS, dacă pornești aplicația din terminal sau din IntelliJ, permisiunea se cere pentru acel program. O refuzi din greșeală? *Configurări sistem → Intimitate și securitate → Microfon*.
 
@@ -165,6 +168,7 @@ cargo test --workspace                                   # toate testele Rust
 cargo clippy --workspace --all-targets -- -D warnings    # lint
 cargo fmt --all                                          # formatare
 npm run check                                            # verificare Svelte + TypeScript
+cargo run --release -p natrix-voice --example cost       # cât CPU costă fiecare etapă a vocii
 cargo run -p natrix-audio --example play -- a.mp3 b.flac # motorul audio, fără interfață
 cargo test -p natrix-sync --test precision -- --nocapture   # simularea de precizie cu 3 clienți
 npm run tauri build                                      # build de release
@@ -181,9 +185,9 @@ npm run tauri build                                      # build de release
   - [x] 3C: corecția de drift, offset de latență cu calibrare, ecran de Debug, robustețe la reconectare
   - [ ] de confirmat: măsurătoare acustică pe 2 calculatoare diferite (în simulare: max 47,9 ms)
 - [x] **Faza 4 – Motor audio propriu:** symphonia + rubato + cpal, compensarea latenței, ajustare de rată, gapless; sub 50 ms
-- [ ] **Faza 5 – Voce v1**
+- [x] **Faza 5 – Voce v1**
   - [x] 5A: Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer adaptiv
-  - [ ] 5B: ducking, volum per persoană, anularea ecoului
+  - [x] 5B: AGC, suprimarea zgomotului, anularea ecoului, ducking, deafen, volum per persoană, test de microfon, schimbarea dispozitivelor din mers
   - [ ] de confirmat: conversație reală prin Tailscale, cu microfoane și căști
 - [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
 - [ ] **Faza 7 – Distribuție:** pachete nesemnate (cost zero), updater, raportare erori opt-in, GDPR

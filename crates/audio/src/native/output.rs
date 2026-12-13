@@ -13,7 +13,7 @@
 use super::device::{self, DeviceChoice, RunningDevice};
 use super::feeder::{FeedCmd, FeedEvent, Feeder};
 use super::renderer::{Renderer, Shared};
-use super::voice_bus::{VoiceBus, VoiceSink};
+use super::voice_bus::{EchoReference, VoiceBus, VoiceSink};
 use crate::Output;
 use natrix_decode::SourceDecoder;
 use std::collections::VecDeque;
@@ -30,6 +30,13 @@ const RING: Duration = Duration::from_millis(500);
 const AUX_RING: Duration = Duration::from_secs(2);
 /// Capacitatea ring-ului de voce. Firul de voce ține în el doar ~20–40 ms.
 const VOICE_RING: Duration = Duration::from_millis(200);
+/// Cât poate rămâne în urmă firul microfonului cu citirea referinței de ecou.
+const REFERENCE_RING: Duration = Duration::from_millis(500);
+/// Fără niciun callback atâta timp, considerăm placa pierdută (ex. după sleep).
+const STALL: Duration = Duration::from_secs(3);
+/// Cât de des reîncercăm o placă pierdută și verificăm dacă a revenit cea aleasă.
+const RECOVER_INTERVAL: Duration = Duration::from_secs(1);
+const PREFERRED_INTERVAL: Duration = Duration::from_secs(3);
 
 /// O piesă în șirul de cadre: de unde începe și cum se traduc cadrele în poziție.
 #[derive(Debug)]
@@ -101,6 +108,11 @@ pub struct NativeOutput {
     failed: bool,
     /// Prin el primește firul de voce ring-ul celei de-a doua intrări.
     voice_bus: VoiceBus,
+    /// Placa aleasă lipsește și redăm pe cea implicită: o așteptăm să revină.
+    fallback: bool,
+    /// Ultima valoare a contorului de callback-uri și când s-a schimbat.
+    heartbeat: (u64, Instant),
+    next_recovery: Instant,
 }
 
 impl NativeOutput {
@@ -117,9 +129,21 @@ impl NativeOutput {
         let (music_tx, music_rx) = rtrb::RingBuffer::new(frames(RING));
         let (aux_tx, aux_rx) = rtrb::RingBuffer::new(frames(AUX_RING));
         let (voice_tx, voice_rx) = rtrb::RingBuffer::new(frames(VOICE_RING));
-        let renderer = Renderer::new(music_rx, aux_rx, voice_rx, shared.clone());
+        let (ref_tx, ref_rx) = rtrb::RingBuffer::new(frames(REFERENCE_RING) / 2);
+        let renderer = Renderer::new(
+            music_rx,
+            aux_rx,
+            voice_rx,
+            ref_tx,
+            voice_bus.mix().clone(),
+            shared.clone(),
+        );
+        let fallback = !device::is_preferred_present(&choice);
         let device = device::start(&choice, renderer, shared.clone())?;
-        voice_bus.offer(VoiceSink::new(voice_tx, rate));
+        voice_bus.offer(
+            VoiceSink::new(voice_tx, rate),
+            EchoReference::new(ref_rx, rate),
+        );
 
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
@@ -149,6 +173,9 @@ impl NativeOutput {
             loaded: None,
             failed: false,
             voice_bus,
+            fallback,
+            heartbeat: (0, Instant::now()),
+            next_recovery: Instant::now() + PREFERRED_INTERVAL,
         })
     }
 
@@ -268,8 +295,11 @@ impl NativeOutput {
         });
         let fresh = Self::open_with_voice(choice, self.voice_bus.clone())?;
         let old = std::mem::replace(self, fresh);
+        let (volume, speed, gapless) = (old.volume, old.speed, old.gapless);
         drop(old);
-        self.shared.set_volume(self.volume);
+        self.set_volume(volume);
+        self.set_speed(speed);
+        self.set_gapless(gapless);
         if let Some((path, position, paused)) = resume {
             self.load(&path, true)?;
             self.seek(position)?;
@@ -278,6 +308,46 @@ impl NativeOutput {
             }
         }
         Ok(())
+    }
+}
+
+impl NativeOutput {
+    /// Repară singur ieșirea audio: dacă placa a dispărut (căști scoase) trece
+    /// pe cea implicită și continuă de la aceeași poziție; când placa aleasă
+    /// revine, se întoarce pe ea.
+    fn recover(&mut self) {
+        let now = Instant::now();
+        let callbacks = self.shared.callbacks.load(Ordering::Relaxed);
+        if callbacks != self.heartbeat.0 {
+            self.heartbeat = (callbacks, now);
+        }
+        if now < self.next_recovery {
+            return;
+        }
+        let dead = self.shared.lost.load(Ordering::Relaxed) || now - self.heartbeat.1 > STALL;
+        let returned = !dead && self.fallback && device::is_preferred_present(&self.choice);
+        self.next_recovery = now
+            + if dead || !self.fallback {
+                RECOVER_INTERVAL
+            } else {
+                PREFERRED_INTERVAL
+            };
+        if !dead && !returned {
+            return;
+        }
+        tracing::info!(
+            "placa de sunet {}; redeschid ieșirea",
+            if dead {
+                "a dispărut"
+            } else {
+                "aleasă a revenit"
+            }
+        );
+        if let Err(e) = self.rebuild(self.choice.clone()) {
+            // Reîncercăm peste o secundă, până apare o placă.
+            tracing::warn!("ieșirea audio: {e}");
+            self.next_recovery = Instant::now() + RECOVER_INTERVAL;
+        }
     }
 }
 
@@ -447,6 +517,7 @@ impl Output for NativeOutput {
     }
 
     fn tick(&mut self) {
+        self.recover();
         self.drain_events();
     }
 }

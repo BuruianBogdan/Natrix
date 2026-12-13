@@ -23,6 +23,9 @@ pub struct VoiceControls {
     threshold_db: AtomicU32,
     level_db: AtomicU32,
     transmitting: AtomicBool,
+    noise_suppression: AtomicBool,
+    echo_cancellation: AtomicBool,
+    agc: AtomicBool,
 }
 
 impl Default for VoiceControls {
@@ -34,6 +37,9 @@ impl Default for VoiceControls {
             threshold_db: AtomicU32::new(DEFAULT_THRESHOLD_DB.to_bits()),
             level_db: AtomicU32::new(SILENCE_DB.to_bits()),
             transmitting: AtomicBool::new(false),
+            noise_suppression: AtomicBool::new(false),
+            echo_cancellation: AtomicBool::new(false),
+            agc: AtomicBool::new(true),
         }
     }
 }
@@ -87,6 +93,30 @@ impl VoiceControls {
 
     pub(crate) fn set_level_db(&self, db: f32) {
         self.level_db.store(db.to_bits(), Relaxed);
+    }
+
+    pub fn noise_suppression(&self) -> bool {
+        self.noise_suppression.load(Relaxed)
+    }
+
+    pub fn set_noise_suppression(&self, on: bool) {
+        self.noise_suppression.store(on, Relaxed);
+    }
+
+    pub fn echo_cancellation(&self) -> bool {
+        self.echo_cancellation.load(Relaxed)
+    }
+
+    pub fn set_echo_cancellation(&self, on: bool) {
+        self.echo_cancellation.store(on, Relaxed);
+    }
+
+    pub fn agc(&self) -> bool {
+        self.agc.load(Relaxed)
+    }
+
+    pub fn set_agc(&self, on: bool) {
+        self.agc.store(on, Relaxed);
     }
 
     /// Se transmite chiar acum?

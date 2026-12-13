@@ -3,7 +3,10 @@
 
 use crate::codec::VoiceEncoder;
 use crate::controls::{SILENCE_DB, VoiceControls, VoiceMode};
+use crate::process::Agc;
 use natrix_protocol::voice::{VOICE_FRAME, VOICE_HEADER, VOICE_MAX_PACKET};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Cât mai transmitem după ce nivelul scade sub prag (nu tăiem finalul
 /// cuvintelor și nici pauzele scurte dintre ele): 300 ms.
@@ -27,14 +30,14 @@ struct Gate {
 }
 
 impl Gate {
-    fn update(&mut self, level: f32, c: &VoiceControls) -> bool {
-        if c.muted() {
+    fn update(&mut self, level: f32, c: &VoiceControls, testing: bool) -> bool {
+        if c.muted() && !testing {
             // Mut înseamnă mut: imediat, fără coadă.
             *self = Self::default();
             return false;
         }
         let (active, hold) = match c.mode() {
-            VoiceMode::Ptt => (c.ptt_pressed(), PTT_RELEASE),
+            VoiceMode::Ptt => (c.ptt_pressed() || testing, PTT_RELEASE),
             VoiceMode::Vad => {
                 let margin = if self.open { HYSTERESIS_DB } else { 0.0 };
                 (level > c.threshold_db() - margin, VAD_HANGOVER)
@@ -51,31 +54,74 @@ impl Gate {
     }
 }
 
-pub struct Transmitter {
-    encoder: VoiceEncoder,
-    gate: Gate,
-    was_open: bool,
-    /// Cadrul dinainte: îl trimitem și pe el când se deschide poarta, ca să
-    /// nu se piardă prima consoană.
-    previous: Vec<f32>,
+/// Unde a ajuns numerotarea pachetelor unei conexiuni. Supraviețuiește
+/// schimbării microfonului și testului: dacă am lua-o de la zero, prietenii ar
+/// crede că pachetele noi sunt vechi și nu ne-ar mai auzi o vreme.
+#[derive(Debug, Clone, Copy)]
+struct Numbering {
     /// Crește doar la pachetele trimise.
     seq: u16,
     /// Crește la fiecare cadru, și cât tăcem.
     timestamp: u32,
+    /// Când am trecut prin ultimul cadru.
+    at: Option<Instant>,
+}
+
+/// Numerotarea, împărțită de capturile succesive ale aceleiași conexiuni.
+#[derive(Debug, Clone)]
+pub struct PacketNumbers(Arc<Mutex<Numbering>>);
+
+impl Default for PacketNumbers {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Numbering {
+            seq: 0,
+            timestamp: VOICE_FRAME as u32,
+            at: None,
+        })))
+    }
+}
+
+/// O pauză mai lungă între cadre înseamnă că microfonul a lipsit.
+const MIC_GAP: Duration = Duration::from_millis(200);
+
+pub struct Transmitter {
+    encoder: VoiceEncoder,
+    gate: Gate,
+    agc: Agc,
+    was_open: bool,
+    /// Testul de microfon: ignoră mutul și tasta PTT (nu se trimite nimic).
+    testing: bool,
+    /// Cadrul dinainte: îl trimitem și pe el când se deschide poarta, ca să
+    /// nu se piardă prima consoană.
+    previous: Vec<f32>,
+    /// Copia locală a numerotării; o salvăm în `shared` după fiecare cadru.
+    numbers: Numbering,
+    shared: PacketNumbers,
     packet: [u8; VOICE_MAX_PACKET],
 }
 
 impl Transmitter {
-    pub fn new(bitrate: i32) -> Result<Self, String> {
+    pub fn new(bitrate: i32, shared: PacketNumbers) -> Result<Self, String> {
+        let numbers = *shared.0.lock().unwrap();
         Ok(Self {
             encoder: VoiceEncoder::new(bitrate)?,
             gate: Gate::default(),
+            agc: Agc::default(),
             was_open: false,
+            testing: false,
             previous: vec![0.0; VOICE_FRAME],
-            seq: 0,
-            timestamp: VOICE_FRAME as u32,
+            numbers,
+            shared,
             packet: [0; VOICE_MAX_PACKET],
         })
+    }
+
+    /// Pentru testul de microfon. E al transmițătorului, nu o comandă comună:
+    /// altfel captura veche, care tocmai se oprește, ar putea trimite camerei
+    /// un cadru deși ești pe mut.
+    pub fn for_test(mut self) -> Self {
+        self.testing = true;
+        self
     }
 
     /// Procesează 20 ms de la microfon; `send` primește pachetele gata făcute.
@@ -86,9 +132,23 @@ impl Transmitter {
         controls: &VoiceControls,
         send: &mut dyn FnMut(&[u8]),
     ) -> Option<bool> {
+        // Cât a lipsit microfonul (schimbat, test), timpul a trecut totuși:
+        // pentru cine ascultă trebuie să arate ca o pauză.
+        let now = Instant::now();
+        if let Some(gap) = self.numbers.at.map(|at| now - at)
+            && gap > MIC_GAP
+        {
+            let frames = (gap.as_millis() / 20) as u32;
+            self.numbers.timestamp = self
+                .numbers
+                .timestamp
+                .wrapping_add(frames.wrapping_mul(VOICE_FRAME as u32));
+        }
+        self.numbers.at = Some(now);
+
         let level = level_db(pcm);
         controls.set_level_db(level);
-        let open = self.gate.update(level, controls);
+        let open = self.gate.update(level, controls, self.testing);
         controls.set_transmitting(open);
         let changed = open != self.was_open;
         self.was_open = open;
@@ -97,26 +157,42 @@ impl Transmitter {
         if open {
             if changed {
                 self.encoder.reset();
-                let previous = std::mem::take(&mut self.previous);
-                let before = self.timestamp.wrapping_sub(VOICE_FRAME as u32);
-                self.encode(&previous, before, send);
+                let mut previous = std::mem::take(&mut self.previous);
+                let before = self.numbers.timestamp.wrapping_sub(VOICE_FRAME as u32);
+                self.encode(&mut previous, before, controls, send);
                 self.previous = previous;
             }
-            self.encode(pcm, self.timestamp, send);
+            let mut frame = [0.0; VOICE_FRAME];
+            frame.copy_from_slice(pcm);
+            self.encode(&mut frame, self.numbers.timestamp, controls, send);
         }
         self.previous.copy_from_slice(pcm);
-        self.timestamp = self.timestamp.wrapping_add(VOICE_FRAME as u32);
+        self.numbers.timestamp = self.numbers.timestamp.wrapping_add(VOICE_FRAME as u32);
+        *self.shared.0.lock().unwrap() = self.numbers;
         changed.then_some(open)
     }
 
-    fn encode(&mut self, pcm: &[f32], timestamp: u32, send: &mut dyn FnMut(&[u8])) {
+    /// Microfonul s-a întrerupt: fraza curentă s-a terminat.
+    pub fn interrupt(&mut self) {
+        self.gate = Gate::default();
+        self.was_open = false;
+    }
+
+    fn encode(
+        &mut self,
+        pcm: &mut [f32],
+        timestamp: u32,
+        controls: &VoiceControls,
+        send: &mut dyn FnMut(&[u8]),
+    ) {
+        self.agc.process(pcm, controls.agc());
         let Some(n) = self.encoder.encode(pcm, &mut self.packet[VOICE_HEADER..]) else {
             return; // DTX: liniște
         };
         // Vorbitorul (primii 2 octeți) îl scrie serverul.
-        self.packet[2..4].copy_from_slice(&self.seq.to_be_bytes());
+        self.packet[2..4].copy_from_slice(&self.numbers.seq.to_be_bytes());
         self.packet[4..8].copy_from_slice(&timestamp.to_be_bytes());
-        self.seq = self.seq.wrapping_add(1);
+        self.numbers.seq = self.numbers.seq.wrapping_add(1);
         send(&self.packet[..VOICE_HEADER + n]);
     }
 }
@@ -163,7 +239,7 @@ mod tests {
     #[test]
     fn activarea_vocala_deschide_si_inchide_poarta() {
         let c = VoiceControls::default();
-        let mut t = Transmitter::new(DEFAULT_BITRATE).unwrap();
+        let mut t = Transmitter::new(DEFAULT_BITRATE, PacketNumbers::default()).unwrap();
         let (sent, changes) = run(&mut t, &c, (0..10).map(|n| tone(n, 0.001)));
         assert!(sent.is_empty(), "sub prag nu se trimite nimic");
         assert!(changes.is_empty());
@@ -183,7 +259,7 @@ mod tests {
     #[test]
     fn dupa_pauza_secventa_continua_iar_timestampul_sare() {
         let c = VoiceControls::default();
-        let mut t = Transmitter::new(DEFAULT_BITRATE).unwrap();
+        let mut t = Transmitter::new(DEFAULT_BITRATE, PacketNumbers::default()).unwrap();
         let (first, _) = run(&mut t, &c, (0..5).map(|n| tone(n, 0.2)));
         run(&mut t, &c, (0..100).map(|_| vec![0.0; VOICE_FRAME]));
         let (second, _) = run(&mut t, &c, (0..5).map(|n| tone(n, 0.2)));
@@ -196,7 +272,7 @@ mod tests {
     fn push_to_talk_ignora_nivelul() {
         let c = VoiceControls::default();
         c.set_mode(VoiceMode::Ptt);
-        let mut t = Transmitter::new(DEFAULT_BITRATE).unwrap();
+        let mut t = Transmitter::new(DEFAULT_BITRATE, PacketNumbers::default()).unwrap();
         let (sent, _) = run(&mut t, &c, (0..10).map(|n| tone(n, 0.5)));
         assert!(sent.is_empty(), "fără tastă nu se trimite, oricât de tare");
         c.set_ptt_pressed(true);
@@ -214,12 +290,26 @@ mod tests {
             let c = VoiceControls::default();
             c.set_mode(mode);
             c.set_ptt_pressed(true);
-            let mut t = Transmitter::new(DEFAULT_BITRATE).unwrap();
+            let mut t = Transmitter::new(DEFAULT_BITRATE, PacketNumbers::default()).unwrap();
             run(&mut t, &c, (0..5).map(|n| tone(n, 0.5)));
             c.set_muted(true);
             let (sent, changes) = run(&mut t, &c, (0..10).map(|n| tone(n, 0.5)));
             assert!(sent.is_empty(), "nici măcar coada");
             assert_eq!(changes, [false]);
         }
+    }
+
+    #[test]
+    fn alta_captura_continua_numerotarea() {
+        let c = VoiceControls::default();
+        let numbers = PacketNumbers::default();
+        let mut first = Transmitter::new(DEFAULT_BITRATE, numbers.clone()).unwrap();
+        let (a, _) = run(&mut first, &c, (0..10).map(|n| tone(n, 0.2)));
+        std::thread::sleep(Duration::from_millis(400));
+        let mut second = Transmitter::new(DEFAULT_BITRATE, numbers).unwrap();
+        let (b, _) = run(&mut second, &c, (0..10).map(|n| tone(n, 0.2)));
+        let (last, next) = (a.last().unwrap(), b[0]);
+        assert_eq!(next.0, last.0 + 1, "secvența continuă");
+        assert!(next.1 - last.1 >= 19 * 960, "pauza se vede în timestamp");
     }
 }

@@ -3,6 +3,7 @@
 
 use natrix_voice::VoiceMode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Adresa implicită a serverului (cel pornit local cu `cargo run -p natrix-server`).
@@ -37,6 +38,16 @@ pub struct VoiceSettings {
     pub ptt_key: String,
     /// Microfonul ales (după nume); `None` = cel implicit al sistemului.
     pub input_device: Option<String>,
+    /// Suprimarea zgomotului de fond (RNNoise).
+    pub noise_suppression: bool,
+    /// Anularea ecoului: doar pentru cine ascultă din boxe.
+    pub echo_cancellation: bool,
+    /// Nivelul microfonului reglat automat.
+    pub agc: bool,
+    /// Cu cât scade muzica atunci când vorbește cineva (dB; 0 = deloc).
+    pub duck_db: f32,
+    /// Volumul fiecărui prieten, după ID-ul dispozitivului (1 = normal).
+    pub volumes: HashMap<String, f32>,
 }
 
 impl Default for VoiceSettings {
@@ -46,6 +57,11 @@ impl Default for VoiceSettings {
             threshold_db: natrix_voice::controls::DEFAULT_THRESHOLD_DB,
             ptt_key: "KeyV".into(),
             input_device: None,
+            noise_suppression: false,
+            echo_cancellation: false,
+            agc: true,
+            duck_db: natrix_audio::DEFAULT_DUCK_DB,
+            volumes: HashMap::new(),
         }
     }
 }

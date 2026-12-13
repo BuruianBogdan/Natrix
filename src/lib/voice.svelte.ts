@@ -6,10 +6,13 @@ import { listen } from "@tauri-apps/api/event";
 /** crates/voice: VoiceStatus */
 export interface VoiceStatus {
   state: "Off" | "Connecting" | "Connected";
-  muted: boolean;
+  muted: boolean; // microfon oprit de mine
+  deafened: boolean; // nu aud pe nimeni (și nici nu vorbesc)
   mode: "vad" | "ptt";
   error: string | null;
   mic_error: string | null;
+  test: "Off" | "Recording" | "Playing"; // testul de microfon
+  test_error: string | null;
 }
 
 /** src-tauri/src/settings.rs: VoiceSettings */
@@ -18,6 +21,11 @@ export interface VoiceSettings {
   threshold_db: number;
   ptt_key: string; // KeyboardEvent.code
   input_device: string | null;
+  noise_suppression: boolean;
+  echo_cancellation: boolean;
+  agc: boolean;
+  duck_db: number; // cu cât scade muzica sub voce (0 = deloc)
+  volumes: Record<string, number>; // device_id -> volum (1 = normal)
 }
 
 /** crates/voice: VoiceStats */
@@ -52,6 +60,11 @@ class VoiceStore {
     return this.status?.state === "Connected";
   }
 
+  /** Microfonul e oprit, direct sau prin deafen. */
+  get micOff() {
+    return !!this.status && (this.status.muted || this.status.deafened);
+  }
+
   async init() {
     await listen<VoiceStatus>("voice://status", (e) => (this.status = e.payload));
     this.status = await invoke<VoiceStatus>("get_voice_status");
@@ -60,7 +73,10 @@ class VoiceStore {
 
   join = () => invoke<void>("voice_join");
   leave = () => invoke<void>("voice_leave");
-  toggleMute = () => invoke<void>("voice_set_muted", { muted: !this.status?.muted });
+  toggleMute = () => invoke<void>("voice_set_muted", { muted: !this.micOff });
+  toggleDeafen = () => invoke<void>("voice_set_deafened", { deafened: !this.status?.deafened });
+  testStart = () => invoke<void>("voice_test_start");
+  testStop = () => invoke<void>("voice_test_stop");
   level = () => invoke<MicLevel>("voice_level");
   stats = () => invoke<VoiceStats | null>("get_voice_stats");
   inputDevices = () => invoke<string[]>("list_input_devices");
@@ -70,6 +86,19 @@ class VoiceStore {
     if (!this.settings) return;
     this.settings = { ...this.settings, ...change };
     await invoke<void>("set_voice_settings", { settings: this.settings });
+  }
+
+  volumeOf(deviceId: string) {
+    return this.settings?.volumes[deviceId] ?? 1;
+  }
+
+  /** Volumul unui prieten (0–2); se ține minte și pentru data viitoare. */
+  setVolume(deviceId: string, volume: number) {
+    if (!this.settings) return;
+    const volumes = { ...this.settings.volumes };
+    if (volume === 1) delete volumes[deviceId];
+    else volumes[deviceId] = volume;
+    return this.update({ volumes });
   }
 
   private ptt(pressed: boolean) {

@@ -20,8 +20,9 @@ use std::time::Duration;
 /// Cât încercăm fiecare adresă a serverului.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Ține deschisă „poarta" din router (NAT) cât tăcem.
-const KEEP_ALIVE: Duration = Duration::from_secs(3);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const KEEP_ALIVE: Duration = Duration::from_secs(2);
+/// Atât durează să observăm că rețeaua a căzut (trei keep-alive pierdute).
+const IDLE_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Ce ne-a dat serverul pe WebSocket (`VoiceToken`).
 #[derive(Debug, Clone)]

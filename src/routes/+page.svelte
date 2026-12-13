@@ -11,13 +11,13 @@
   import RoomsView from "$lib/RoomsView.svelte";
   import { player } from "$lib/player.svelte";
   import { rooms } from "$lib/room.svelte";
+  import { ui } from "$lib/ui.svelte";
   import { voice } from "$lib/voice.svelte";
 
   type Screen = "library" | "rooms";
   let screen = $state<Screen>("library");
   let ready = $state(false);
   let editingName = $state(false);
-  let showSettings = $state(false);
   let showDebug = $state(false);
   // La prima pornire (fără nume salvat) cerem numele înainte de orice.
   let askName = $derived(ready && (!rooms.profile?.display_name || editingName));
@@ -37,13 +37,14 @@
       showDebug = !showDebug;
       return;
     }
-    if (showSettings) return;
     const el = e.target as HTMLElement;
-    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
-    if (voice.onKey(e, true)) {
+    const typing = el.tagName === "TEXTAREA" || (el instanceof HTMLInputElement && !["range", "checkbox"].includes(el.type));
+    // PTT merge oriunde nu scrii (și cu setările deschise sau un slider activ).
+    if (!typing && voice.onKey(e, true)) {
       e.preventDefault();
       return;
     }
+    if (ui.settings || el.tagName === "INPUT" || typing) return;
     if (e.code !== "Space") return;
     e.preventDefault();
     player.togglePlay();
@@ -70,7 +71,7 @@
           Camere
           {#if rooms.room}<span class="pill">{rooms.room.members.length}</span>{/if}
         </button>
-        <button class="nav-item" onclick={() => (showSettings = true)}>Setări audio</button>
+        <button class="nav-item" onclick={() => (ui.settings = "output")}>Setări audio</button>
       </nav>
       <div class="me">
         <button class="me-name" title="Schimbă numele" onclick={() => (editingName = true)}>
@@ -88,8 +89,8 @@
   <PlayerBar />
 </div>
 
-{#if showSettings}
-  <AudioSettings onclose={() => (showSettings = false)} />
+{#if ui.settings}
+  <AudioSettings onclose={() => (ui.settings = null)} />
 {/if}
 
 {#if showDebug}
