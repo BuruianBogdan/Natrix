@@ -33,6 +33,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  # Serverul în Docker, exact cum îl pornește docker-compose.yml.
+  docker:
+    name: server docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait --wait-timeout 120
+      - run: curl --fail --silent --show-error http://localhost:8080/health
+      - if: failure()
+        run: docker compose logs
+
   # Build check al aplicației Tauri pe macOS și Windows (fără semnare, fără bundle).
   tauri-build:
     name: tauri build (${{ matrix.os }})

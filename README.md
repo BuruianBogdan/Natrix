@@ -35,7 +35,11 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - **Scurtături globale**, care merg și cu jocul în față: push-to-talk, mut, deafen, play/pauză, skip, volumul muzicii. Le alegi în Setări → Scurtături; aplicația refuză combinațiile deja folosite, pe cele ale sistemului și tastele cu care scrii.
 - **Overlay:** arată peste joc piesa și cine vorbește; alegi poziția, mărimea și opacitatea. E o fereastră separată prin care trec click-urile, fără injecție în joc. Merge doar peste jocuri în modul windowed sau borderless.
 - **Mod gaming:** cât fereastra nu se vede, interfața nu mai desenează nimic, iar ping-ul și verificările de drift se răresc.
-- **Linkuri de invitație** `natrix://join/<cod>`, pornire odată cu sistemul (implicit oprită) și notificări discrete, care se pot opri (cineva a intrat în cameră, piesa îți lipsește).
+- **Prima pornire** te duce prin nume, folderul cu muzică, proba de căști și microfon și adresa serverului, cu pașii pentru Tailscale.
+- **Invitații:** link `natrix://join/<cod>` care deschide aplicația direct în cameră și cod QR.
+- **Mesaje pe înțeles** când serverul nu răspunde, codul e greșit sau sistemul blochează microfonul.
+- **Jurnal local** (cel mult 5 MB, în folderul de date), cu export pentru un bug report din Setări → Despre. Nu pleacă nimic singur.
+- **Discret:** pornire odată cu sistemul (implicit oprită) și notificări discrete, care se pot opri (cineva a intrat în cameră, piesa îți lipsește).
 - **Ecran de Debug** (Ctrl/Cmd+Shift+D): cifrele vocii (lățime de bandă, jitter buffer, pachete refăcute), offset-ul ceasului, RTT, poziția așteptată și cea reală, drift-ul, corecția activă și versiunea stării.
 
 ## Stack
@@ -46,6 +50,7 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 | Nucleu (audio, bibliotecă, sincronizare, voce, rețea) | Rust |
 | Interfață | Svelte 5 + TypeScript |
 | Bibliotecă locală | SQLite (`rusqlite`), tag-uri cu `lofty`, hash BLAKE3 |
+| Cod QR | `qrcodegen` |
 | Decodare | `symphonia` (mp3, flac, ogg/vorbis, wav, m4a/aac/alac) |
 | Voce | `opus` (libopus), `quinn` (datagrame QUIC), jitter buffer propriu, `nnnoiseless` (zgomot), `sonora` (ecou, AEC3) |
 | Redare | motor propriu: `rubato` (resampling + viteză variabilă), `rtrb` (ring buffer lock-free), `cpal` (ieșire) |
@@ -72,6 +77,9 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 │   ├── net/              # clientul de rețea: WebSocket, reconectare, ceas
 │   └── server/           # serverul: camere, coduri de invitație, releul de voce, SQLite
 ├── docs/PLAN.md          # planul complet
+├── docs/BETA.md          # cum îți aduci prietenii: server, Tailscale, instalatoare
+├── scripts/              # pornirea serverului, generarea licențelor
+├── docker-compose.yml    # serverul în Docker
 └── .github/workflows/    # CI
 ```
 
@@ -119,24 +127,19 @@ Se configurează prin variabile de mediu:
 Cu Docker:
 
 ```bash
-docker build -f crates/server/Dockerfile -t natrix-server .
-docker run -p 8080:8080 -p 8090:8090/udp -v natrix-data:/data natrix-server
+docker compose up --build --detach
 ```
 
-### Cu un prieten, prin Tailscale (gratuit)
+### Cu prietenii, gratuit
 
-Serverul rulează pe calculatorul tău, iar prietenul ajunge la el printr-o rețea privată, fără porturi deschise în router și fără găzduire plătită.
+```bash
+./scripts/start-server.sh            # compilează, pornește și arată adresa pentru prieteni
+./scripts/start-server.sh --docker   # la fel, în Docker, cu docker-compose.yml
+```
 
-1. Instalați amândoi [Tailscale](https://tailscale.com/download) (planul gratuit) și conectați-vă.
-2. Prietenul trebuie să-ți vadă calculatorul: în consola Tailscale, la *Machines*, alege **Share** la calculatorul tău și trimite-i linkul (sau invită-l în rețeaua ta).
-3. Pornește serverul: `cargo run --release -p natrix-server`. Dacă sistemul întreabă, permite conexiunile de intrare. Se folosesc portul 8080 TCP (camere) și 8090 UDP (voce).
-4. Află-ți adresa: `tailscale ip -4` (sau din meniul Tailscale), ceva de forma `100.x.y.z`.
-5. Prietenul deschide Natrix → **Camere** → **Schimbă** (lângă adresa serverului) și scrie `100.x.y.z`. Tu rămâi pe `localhost`.
-6. Creezi o cameră, îi dai codul, apoi apăsați amândoi **Intră în voice**. Folosiți căști; dacă asculți din boxe, pornește „Anulează ecoul” din Setări → Voce.
+Prietenii ajung la calculatorul tău prin Tailscale, fără porturi deschise în router și fără găzduire plătită. Pașii exacți sunt în **[docs/BETA.md](docs/BETA.md)**: instalare, invitații, ce adresă scrie fiecare, instalatoarele pentru Windows și macOS, ce faci când nu merge și varianta Oracle Cloud pentru mai târziu.
 
-La prima intrare în voce, sistemul cere acces la microfon. Pe macOS, dacă pornești aplicația din terminal sau din IntelliJ, permisiunea se cere pentru acel program. O refuzi din greșeală? *Configurări sistem → Intimitate și securitate → Microfon*.
-
-Dacă muzica merge, dar vocea rămâne pe „se conectează…”, UDP 8090 e blocat de un firewall pe calculatorul cu serverul.
+La prima intrare în voce, sistemul cere acces la microfon. Pe macOS, dacă pornești aplicația din terminal sau din IntelliJ, permisiunea se cere pentru acel program.
 
 Amprenta certificatului de voce circulă pe WebSocket. Prin Tailscale tot traficul e criptat; pe un server public pune WebSocket-ul în spatele `wss://`.
 
@@ -198,6 +201,7 @@ cargo run --release -p natrix-voice --example cost       # cât CPU costă fieca
 cargo run -p natrix-audio --example play -- a.mp3 b.flac # motorul audio, fără interfață
 cargo test -p natrix-sync --test precision -- --nocapture   # simularea de precizie cu 3 clienți
 npm run tauri build                                      # build de release
+npm run licenses                                         # licențele din pagina „Despre” (cere cargo-about)
 ```
 
 ## Roadmap
@@ -215,10 +219,11 @@ npm run tauri build                                      # build de release
   - [x] 5A: Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer adaptiv
   - [x] 5B: AGC, suprimarea zgomotului, anularea ecoului, ducking, deafen, volum per persoană, test de microfon, schimbarea dispozitivelor din mers
   - [ ] de confirmat: conversație reală prin Tailscale, cu microfoane și căști
-- [ ] **Faza 6 – Gamer + polish**
+- [x] **Faza 6 – Gamer + polish**
   - [x] 6A: tray, scurtături globale, overlay, mod gaming, pornire cu sistemul, o singură instanță, linkuri `natrix://`, notificări
+  - [x] 6B: prima pornire, invitații cu QR, server ușor de pornit, mesaje clare, jurnal local, pagina Despre, ghidul de beta
   - [ ] de confirmat: scurtăturile și overlay-ul într-un joc real, pe Windows și macOS
-  - [ ] beta cu prietenii
+  - [ ] de confirmat: prima seară de beta cu prietenii, prin Tailscale
 - [ ] **Faza 7 – Distribuție:** pachete nesemnate (cost zero), updater, raportare erori opt-in, GDPR
 - [ ] **Faza 8 – Mobil:** pluginuri Kotlin/Swift, redare în fundal, captură nativă
 - [ ] **Faza 9 – Scalare:** OAuth, Postgres, mai multe noduri, surse licențiate, rotație DJ

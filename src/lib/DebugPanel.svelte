@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ecranul de Debug (Ctrl/Cmd+Shift+D): ceasul, ancora camerei și
   // corecția de drift, ca să vezi exact cât de bine e sincronizat playerul.
+  import Icon from "./Icon.svelte";
   import { player } from "./player.svelte";
   import { rooms } from "./room.svelte";
   import { ui } from "./ui.svelte";
@@ -49,7 +50,7 @@
 <aside class="debug">
   <header>
     <b>Debug sincronizare</b>
-    <button class="icon" onclick={onclose} title="Închide (Ctrl/Cmd+Shift+D)">✕</button>
+    <button class="icon" onclick={onclose} title="Închide (Ctrl/Cmd+Shift+D)"><Icon name="close" size={14} /></button>
   </header>
 
   <h4>Ceas</h4>

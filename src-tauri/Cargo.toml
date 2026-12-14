@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lib]
 # Sufixul `_lib` evită conflictul de nume cu binarul pe Windows
@@ -39,6 +40,7 @@ natrix-jam = { workspace = true }
 natrix-sync = { workspace = true }
 natrix-voice = { workspace = true }
 natrix-desktop = { workspace = true }
+os_info = { version = "3", default-features = false }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"

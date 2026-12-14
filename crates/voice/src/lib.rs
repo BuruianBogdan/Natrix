@@ -19,6 +19,7 @@
 //! - [`transport`]: conexiunea QUIC, cu certificatul verificat prin amprentă;
 //! - [`jitter`]: jitter buffer-ul adaptiv (logică pură, testabilă);
 //! - [`playout`]: decodarea și mixarea vorbitorilor;
+//! - [`permission`]: avem voie la microfon?
 //! - [`mic_test`]: testul de microfon;
 //! - [`manager`]: [`Voice`], care le leagă și reintră singur în voce.
 
@@ -28,6 +29,7 @@ pub mod controls;
 pub mod jitter;
 pub mod manager;
 pub mod mic_test;
+pub mod permission;
 pub mod playout;
 pub mod process;
 pub mod resample;

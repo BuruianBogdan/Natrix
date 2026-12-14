@@ -26,6 +26,7 @@
 //! # }
 //! ```
 
+mod explain;
 mod session;
 
 use natrix_protocol::{ClientMessage, ServerMessage, TrackInfo};

@@ -1,53 +1,22 @@
 <script lang="ts">
   // Ecranul Bibliotecă: adăugare folder, căutare, listă de piese.
-  import { open } from "@tauri-apps/plugin-dialog";
-  import { listen } from "@tauri-apps/api/event";
-  import { onMount } from "svelte";
-  import { api, formatTime, type LibraryTrack, type ScanReport } from "./api";
-  import { player } from "./player.svelte";
-  import Logo from "./Logo.svelte";
+  import { formatTime } from "./api";
+  import EmptyState from "./EmptyState.svelte";
+  import Icon from "./Icon.svelte";
+  import { library } from "./library.svelte";
   import { netApi } from "./net";
+  import { player } from "./player.svelte";
   import { rooms } from "./room.svelte";
+  import Spinner from "./Spinner.svelte";
 
-  let tracks = $state<LibraryTrack[]>([]);
-  let query = $state("");
-  let scan = $state<{ done: number; total: number } | null>(null);
   let selected = $state<string | null>(null);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-
-  async function reload() {
-    // Ținem minte toate piesele pentru player (titlu după track_id).
-    player.setTracks(await api.getLibrary());
-    tracks = await api.searchLibrary(query);
-  }
 
   // Căutare cu „debounce": așteptăm 150 ms după ultima tastă.
   function onSearch() {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(reload, 150);
+    searchTimer = setTimeout(() => library.reload(), 150);
   }
-
-  async function addFolder() {
-    const path = await open({ directory: true, title: "Alege un folder cu muzică" });
-    if (typeof path === "string") {
-      scan = { done: 0, total: 0 };
-      await api.addFolder(path);
-    }
-  }
-
-  onMount(() => {
-    reload();
-    const unlisten = [
-      listen<{ done: number; total: number }>("library://scan-progress", (e) => {
-        scan = e.payload;
-      }),
-      listen<ScanReport>("library://updated", () => {
-        scan = null;
-        reload();
-      }),
-    ];
-    return () => unlisten.forEach((p) => p.then((f) => f()));
-  });
 </script>
 
 <section class="library">
@@ -56,32 +25,40 @@
     <input
       type="search"
       placeholder="Caută titlu, artist, album…"
-      bind:value={query}
+      bind:value={library.query}
       oninput={onSearch}
     />
-    <button class="primary" onclick={addFolder}>+ Adaugă folder</button>
+    {#if library.all.length}
+      <button class="primary" onclick={() => library.addFolder()} disabled={!!library.scan}>Adaugă folder</button>
+    {/if}
   </header>
 
-  {#if scan}
-    <p class="status">Scanez… {scan.total ? `${scan.done} / ${scan.total}` : ""}</p>
+  {#if library.scan}
+    <p class="status">
+      <Spinner />
+      {library.scan.total ? `Citesc piesele: ${library.scan.done} din ${library.scan.total}` : "Caut piese…"}
+    </p>
   {/if}
 
-  {#if tracks.length === 0 && !scan}
-    <div class="empty">
-      {#if query}
-        <p>Nicio piesă pentru „{query}”.</p>
-      {:else}
-        <div class="egg"><Logo size={88} /></div>
-        <p>Cuibul e gol.</p>
-        <p class="muted">Apasă „Adaugă folder” și alege un folder cu muzică (mp3, flac, ogg, wav, m4a).</p>
-      {/if}
-    </div>
+  {#if !library.loaded}
+    <div class="loading"><Spinner size={28} /></div>
+  {:else if library.tracks.length === 0 && !library.scan}
+    {#if library.query.trim()}
+      <EmptyState title="Nimic pentru „{library.query.trim()}”">
+        <p>Caut în titlu, artist și album. Încearcă mai puține litere.</p>
+      </EmptyState>
+    {:else}
+      <EmptyState title="Cuibul e gol">
+        <p>Alege un folder cu muzică (mp3, flac, ogg, wav, m4a). Fișierele rămân unde sunt.</p>
+        <button class="primary" onclick={() => library.addFolder()}>Adaugă folder</button>
+      </EmptyState>
+    {/if}
   {:else}
     <div class="table">
       <div class="row head">
         <span>#</span><span>Titlu</span><span>Artist</span><span>Album</span><span class="right">Durată</span><span></span>
       </div>
-      {#each tracks as t, i (t.path)}
+      {#each library.tracks as t, i (t.path)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           class="row"
@@ -90,7 +67,7 @@
           role="button"
           tabindex="-1"
           onclick={() => (selected = t.path)}
-          ondblclick={() => player.play(t, tracks)}
+          ondblclick={() => player.play(t, library.tracks)}
         >
           <span class="muted">
             {#if player.current?.id === t.id}
@@ -115,7 +92,7 @@
                 onclick={(e) => {
                   e.stopPropagation();
                   rooms.request(netApi.add(t.id, false));
-                }}>＋</button
+                }}><Icon name="plus" size={15} /></button
               >
             {/if}
           </span>
@@ -147,18 +124,15 @@
     width: 280px;
   }
   .status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     color: var(--accent);
     font-size: 0.85rem;
     margin: 0 0 0.5rem;
   }
-  .empty {
+  .loading {
     margin: auto;
-    text-align: center;
-  }
-  .egg {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 0.75rem;
   }
   .table {
     overflow-y: auto;

@@ -2,19 +2,15 @@
   // Setările vocii (fila „Voce" din Setări).
   import { onMount } from "svelte";
   import MicMeter from "./MicMeter.svelte";
+  import MicTest from "./MicTest.svelte";
   import { ui } from "./ui.svelte";
   import { keyLabel, voice } from "./voice.svelte";
 
   let devices = $state<string[]>([]);
   let choosingKey = $state(false);
-  let test = $derived(voice.status?.test ?? "Off");
 
   onMount(() => {
     voice.inputDevices().then((d) => (devices = d));
-    // Închizi fereastra = oprești și testul.
-    return () => {
-      if (voice.status?.test === "Recording") voice.testStop();
-    };
   });
 
   function pickKey(e: KeyboardEvent) {
@@ -64,20 +60,7 @@
         <button class="link" onclick={() => (ui.settings = "shortcuts")}>alege-o la Scurtături</button>.
       </p>
     {/if}
-    <div class="row">
-      <button class="ghost" onclick={test === "Off" ? voice.testStart : voice.testStop}>
-        {test === "Off" ? "Testează microfonul" : test === "Recording" ? "Ascultă acum" : "Oprește"}
-      </button>
-      <span class="muted">
-        {test === "Off"
-          ? "Vorbești 5 secunde, apoi te auzi ca prietenii."
-          : test === "Recording"
-            ? "Vorbește… (prietenii nu te aud acum)"
-            : "Așa te aud prietenii."}
-      </span>
-    </div>
-    {#if voice.status?.test_error}<p class="error">{voice.status.test_error}</p>{/if}
-    {#if voice.status?.mic_error}<p class="error">Microfon: {voice.status.mic_error}</p>{/if}
+    <MicTest />
   </section>
 
   <section>
@@ -124,23 +107,8 @@
     margin: 0.5rem 0 0;
     font-size: 0.82rem;
   }
-  .error {
-    color: var(--danger-text);
-  }
   select {
     width: 100%;
-    background: var(--hover);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    color: var(--text);
-    padding: 0.4rem 0.5rem;
-    font: inherit;
-  }
-  .link {
-    padding: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
   }
   .choice {
     display: grid;

@@ -2,6 +2,7 @@
   // Fila „Scurtături": merg și cu alt program (sau joc) în față.
   import { onMount } from "svelte";
   import { chordLabel, chordOf, desktopApi, isMac, type Shortcut } from "./desktop";
+  import Icon from "./Icon.svelte";
   import { voice } from "./voice.svelte";
 
   let list = $state<Shortcut[]>([]);
@@ -78,7 +79,7 @@
       <button class="chord" class:active={capturing === s.action} class:bad={s.error} onclick={() => start(s.action)}>
         {capturing === s.action ? "apasă…" : s.chord ? chordLabel(s.chord) : "alege"}
       </button>
-      <button class="icon" title="Fără scurtătură" disabled={!s.chord} onclick={() => clear(s.action)}>✕</button>
+      <button class="icon" title="Fără scurtătură" disabled={!s.chord} onclick={() => clear(s.action)}><Icon name="close" size={14} /></button>
       {#if refused?.action === s.action}
         <span class="error">{refused.text}</span>
       {:else if s.error}
@@ -152,11 +153,5 @@
   }
   .note {
     color: var(--muted);
-  }
-  .link {
-    padding: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
   }
 </style>

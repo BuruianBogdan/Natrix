@@ -1,6 +1,8 @@
 <script lang="ts">
   // Vocea camerei: intrare / ieșire, microfon, deafen și nivelul microfonului.
+  import { openPage } from "./links";
   import MicMeter from "./MicMeter.svelte";
+  import Spinner from "./Spinner.svelte";
   import { ui } from "./ui.svelte";
   import { keyLabel, voice } from "./voice.svelte";
 </script>
@@ -8,7 +10,7 @@
 <div class="voice">
   <div class="top">
     <h3>Voice</h3>
-    {#if voice.status?.state === "Connecting"}<span class="muted small">se conectează…</span>{/if}
+    {#if voice.status?.state === "Connecting"}<span class="muted small connecting"><Spinner size={13} /> se conectează…</span>{/if}
     <button class="ghost small" onclick={() => (ui.settings = "voice")}>Setări</button>
   </div>
 
@@ -36,7 +38,14 @@
   {/if}
 
   {#if voice.status?.error}<p class="error small">{voice.status.error}</p>{/if}
-  {#if voice.status?.mic_error}<p class="error small">Microfon: {voice.status.mic_error}</p>{/if}
+  {#if voice.status?.mic_blocked}
+    <p class="error small">
+      {voice.status.mic_error}
+      <button class="link" onclick={() => openPage("mic_permission")}>Deschide setările</button>
+    </p>
+  {:else if voice.status?.mic_error}
+    <p class="error small">Microfon: {voice.status.mic_error}</p>
+  {/if}
 </div>
 
 <style>
@@ -67,6 +76,11 @@
   }
   .error {
     color: var(--danger-text);
+  }
+  .connecting {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
   }
   .buttons {
     display: grid;

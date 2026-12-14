@@ -53,8 +53,10 @@ pub struct NetState {
     pub local: Arc<Mutex<Option<LocalStatus>>>,
     /// Modul economic: cât e activ, interfața nu primește nimic.
     pub low_power: Arc<AtomicBool>,
-    /// Camera dintr-un link `natrix://`, sosit înainte să avem conexiune.
-    pending_join: Mutex<Option<String>>,
+    /// Camera dintr-un link `natrix://` în care încă n-am ajuns. O ținem minte
+    /// până răspunde serverul, ca să supraviețuiască și schimbării adresei lui
+    /// (la prima pornire, linkul vine înaintea configurării).
+    pending_join: Arc<Mutex<Option<String>>>,
     audio: AudioHandle,
     db_path: PathBuf,
     app: AppHandle,
@@ -82,7 +84,7 @@ impl NetState {
             pending_ready: Arc::new(Mutex::new(None)),
             local: Arc::default(),
             low_power,
-            pending_join: Mutex::new(None),
+            pending_join: Arc::default(),
             audio,
             db_path,
             app,
@@ -106,9 +108,9 @@ impl NetState {
         {
             // Ținem `pending_join` blocat până punem clientul, ca un link venit
             // chiar acum să nu se piardă între cele două (vezi `join_link`).
-            let mut pending = self.pending_join.lock().unwrap();
-            if let Some(code) = pending.take() {
-                client.join_room(code);
+            let pending = self.pending_join.lock().unwrap();
+            if let Some(code) = pending.as_ref() {
+                client.join_room(code.clone());
             }
             // Clientul vechi (dacă există) se închide la drop.
             *self.client.lock().unwrap() = Some(client);
@@ -140,6 +142,7 @@ impl NetState {
                 local: Arc::clone(&self.local),
                 low_power: Arc::clone(&self.low_power),
                 missing: MissingWatch::default(),
+                pending_join: Arc::clone(&self.pending_join),
                 app: self.app.clone(),
             },
         ));
@@ -150,10 +153,10 @@ impl NetState {
     /// o ținem minte până când `start` creează clientul.
     pub fn join_link(&self, code: String) {
         let mut pending = self.pending_join.lock().unwrap();
-        match self.client.lock().unwrap().as_ref() {
-            Some(c) => c.join_room(code),
-            None => *pending = Some(code),
+        if let Some(c) = self.client.lock().unwrap().as_ref() {
+            c.join_room(code.clone());
         }
+        *pending = Some(code);
     }
 
     pub fn save(&self) -> CmdResult<()> {
@@ -170,7 +173,7 @@ impl NetState {
                 f(c);
                 Ok(())
             }
-            None => Err("alege întâi un nume afișat".into()),
+            None => Err("Alege întâi un nume.".into()),
         }
     }
 }
@@ -186,6 +189,7 @@ struct Forward {
     local: Arc<Mutex<Option<LocalStatus>>>,
     low_power: Arc<AtomicBool>,
     missing: MissingWatch,
+    pending_join: Arc<Mutex<Option<String>>>,
     app: AppHandle,
 }
 
@@ -227,6 +231,13 @@ async fn forward(mut events: UnboundedReceiver<NetEvent>, mut f: Forward) {
                 }
             }
             NetEvent::Server { message } => {
+                // Am ajuns într-o cameră sau serverul a refuzat codul.
+                if matches!(
+                    message,
+                    ServerMessage::RoomJoined { .. } | ServerMessage::Error { .. }
+                ) {
+                    *f.pending_join.lock().unwrap() = None;
+                }
                 apply(&mut f.room.lock().unwrap(), message);
                 f.player.on_server(message);
                 f.voice.on_server(message);
@@ -347,6 +358,8 @@ fn apply(room: &mut Option<RoomView>, msg: &ServerMessage) {
 pub struct Profile {
     display_name: Option<String>,
     server_url: String,
+    /// Arată pașii de la prima pornire.
+    needs_setup: bool,
 }
 
 #[tauri::command]
@@ -355,7 +368,15 @@ pub fn get_profile(state: State<'_, AppState>) -> Profile {
     Profile {
         display_name: s.display_name.clone(),
         server_url: s.server_url.clone(),
+        needs_setup: s.needs_setup(),
     }
+}
+
+/// Pașii de la prima pornire s-au terminat (sau vrea să-i reia).
+#[tauri::command]
+pub fn set_onboarded(state: State<'_, AppState>, done: bool) -> CmdResult<()> {
+    state.net.settings.lock().unwrap().onboarded = Some(done);
+    state.net.save()
 }
 
 /// Setează numele afișat. La prima setare pornește conexiunea; ulterior
@@ -364,9 +385,16 @@ pub fn get_profile(state: State<'_, AppState>) -> Profile {
 pub async fn set_display_name(state: State<'_, AppState>, name: String) -> CmdResult<()> {
     let name: String = name.trim().chars().take(32).collect();
     if name.is_empty() {
-        return Err("numele nu poate fi gol".into());
+        return Err("Scrie un nume.".into());
     }
-    state.net.settings.lock().unwrap().display_name = Some(name.clone());
+    {
+        let mut s = state.net.settings.lock().unwrap();
+        // Prima pornire: dacă închide aplicația la jumătate, reia pașii.
+        if s.onboarded.is_none() && s.display_name.is_none() {
+            s.onboarded = Some(false);
+        }
+        s.display_name = Some(name.clone());
+    }
     state.net.save()?;
     let running = state.net.client.lock().unwrap().is_some();
     if running {
@@ -382,7 +410,7 @@ pub async fn set_display_name(state: State<'_, AppState>, name: String) -> CmdRe
 pub async fn set_server_url(state: State<'_, AppState>, url: String) -> CmdResult<()> {
     let url = url.trim().to_string();
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-        return Err("adresa trebuie să înceapă cu ws:// sau wss://".into());
+        return Err("Adresa serverului nu e bună: trebuie să înceapă cu ws:// sau wss://.".into());
     }
     state.net.settings.lock().unwrap().server_url = url;
     state.net.save()?;
@@ -397,8 +425,8 @@ pub fn create_room(state: State<'_, AppState>) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn join_room(state: State<'_, AppState>, code: String) -> CmdResult<()> {
-    let code =
-        normalize_code(&code).ok_or("codul are 6 caractere (litere și cifre, fără 0/O și 1/I)")?;
+    let code = normalize_code(&code)
+        .ok_or("Codul are 6 caractere: litere și cifre, fără 0, O, 1 și I.")?;
     state.net.with_client(|c| c.join_room(code))
 }
 
@@ -442,7 +470,7 @@ pub fn subscribe_room(state: State<'_, AppState>, channel: Channel<NetEvent>) {
 /// Trimite o cerere de redare / coadă către cameră.
 pub fn room_request(state: &AppState, r: RoomRequest) -> CmdResult<()> {
     if state.net.room.lock().unwrap().is_none() {
-        return Err("nu ești într-o cameră".into());
+        return Err("Nu ești într-o cameră.".into());
     }
     state.net.with_client(|c| c.room_request(r))
 }
@@ -487,7 +515,7 @@ pub async fn room_add(
         .unwrap()
         .track(&id)
         .map_err(|e| e.to_string())?
-        .ok_or("piesa nu e în bibliotecă")?;
+        .ok_or("Piesa nu mai e în bibliotecă.")?;
     let track = TrackInfo {
         track_id: t.track.id,
         title: t.track.title,

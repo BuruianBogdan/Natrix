@@ -83,6 +83,16 @@ pub fn start_calibration(
     }
 }
 
+/// Trei clicuri pe placa aleasă: „se aude?" (pasul de la prima pornire).
+#[tauri::command]
+pub fn play_test_sound(state: State<'_, AppState>) {
+    state.audio.send(Command::Clicks {
+        start: Instant::now() + Duration::from_millis(150),
+        interval: Duration::from_millis(350),
+        count: 3,
+    });
+}
+
 /// Utilizatorul a auzit un clic (momentul îl notăm aici, în Rust).
 #[tauri::command]
 pub fn calibration_tap(calibration: State<'_, CalibrationState>) -> usize {
@@ -113,7 +123,7 @@ pub fn finish_calibration(
     let taps: Vec<f64> = c.taps.iter().map(ms).collect();
     c.origin = None;
     let e = natrix_sync::estimate_latency(&beats, &taps, WARMUP_BEATS)
-        .ok_or("prea puține apăsări pe ritm; mai încearcă o dată")?;
+        .ok_or("Prea puține apăsări pe ritm. Mai încearcă o dată.")?;
     Ok(CalibrationResult {
         latency_ms: e.latency_ms,
         spread_ms: e.spread_ms,

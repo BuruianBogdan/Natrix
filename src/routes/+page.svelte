@@ -4,9 +4,11 @@
   import AudioSettings from "$lib/AudioSettings.svelte";
   import ConnectionBadge from "$lib/ConnectionBadge.svelte";
   import DebugPanel from "$lib/DebugPanel.svelte";
+  import { library } from "$lib/library.svelte";
   import LibraryView from "$lib/LibraryView.svelte";
   import Logo from "$lib/Logo.svelte";
   import NameDialog from "$lib/NameDialog.svelte";
+  import Onboarding from "$lib/Onboarding.svelte";
   import PlayerBar from "$lib/PlayerBar.svelte";
   import RoomsView from "$lib/RoomsView.svelte";
   import { player } from "$lib/player.svelte";
@@ -17,13 +19,14 @@
   let ready = $state(false);
   let editingName = $state(false);
   let showDebug = $state(false);
-  // La prima pornire (fără nume salvat) cerem numele înainte de orice.
-  let askName = $derived(ready && (!rooms.profile?.display_name || editingName));
+  /** Prima pornire: pașii de configurare, înainte de orice. */
+  let setup = $derived(ready && !!rooms.profile?.needs_setup);
 
   onMount(async () => {
     await player.init();
     await rooms.init();
     await voice.init();
+    await library.init();
     await ui.init(() => {
       rooms.refresh();
       voice.refresh();
@@ -57,7 +60,7 @@
       e.preventDefault();
       return;
     }
-    if (ui.settings || el.tagName === "INPUT" || typing) return;
+    if (setup || ui.settings || el.tagName === "INPUT" || typing) return;
     if (e.code !== "Space") return;
     e.preventDefault();
     player.togglePlay();
@@ -110,8 +113,12 @@
   <DebugPanel onclose={() => (showDebug = false)} />
 {/if}
 
-{#if askName}
+{#if editingName}
   <NameDialog onclose={() => (editingName = false)} />
+{/if}
+
+{#if setup}
+  <Onboarding />
 {/if}
 
 {#if rooms.invite && rooms.room}
@@ -127,7 +134,7 @@
 {/if}
 
 {#if rooms.error}
-  <div class="toast">{rooms.error}</div>
+  <div class="toast" role="alert">{rooms.error}</div>
 {/if}
 
 <style>
@@ -201,6 +208,37 @@
   }
   :global(button.ghost:hover) {
     border-color: var(--green);
+  }
+  /* Arată ca un link, dar face ceva în aplicație. */
+  :global(button.link) {
+    padding: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  :global(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(::selection) {
+    background: var(--green-dark);
+    color: var(--text);
+  }
+  :global(*) {
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  :global(progress) {
+    width: 100%;
+    height: 6px;
+    accent-color: var(--green);
+  }
+  :global(select) {
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 0.45rem 0.6rem;
+    font: inherit;
   }
   :global(input:not([type])) {
     background: var(--hover);
@@ -357,6 +395,7 @@
     padding: 0.55rem 1rem;
     border-radius: 8px;
     font-size: 0.85rem;
+    max-width: min(560px, 80vw);
     z-index: 20;
   }
 </style>

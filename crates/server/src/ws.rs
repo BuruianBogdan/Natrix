@@ -131,7 +131,7 @@ async fn handshake(
             tx,
             ErrorCode::IncompatibleVersion,
             format!(
-                "versiune de protocol {protocol_version} incompatibilă; serverul folosește {PROTOCOL_VERSION}. Actualizează aplicația."
+                "Aplicația ta și serverul au versiuni diferite (protocol {protocol_version}, respectiv {PROTOCOL_VERSION}). Actualizează Natrix, apoi încearcă din nou."
             ),
         );
         return None;
@@ -195,7 +195,7 @@ async fn handle_message(
                 return send(
                     &client.tx,
                     ErrorCode::AlreadyInRoom,
-                    "ești deja într-o cameră",
+                    "Ești deja într-o cameră.",
                 );
             }
             match state.registry.create(&client.device_id).await {
@@ -210,7 +210,7 @@ async fn handle_message(
                 return send(
                     &client.tx,
                     ErrorCode::InvalidCode,
-                    "codul are 6 caractere (litere și cifre, fără 0/O și 1/I)",
+                    "Codul are 6 caractere: litere și cifre, fără 0, O, 1 și I.",
                 );
             };
             // Același cod în care ești deja = reintrare (ex. după reconectare).
@@ -220,7 +220,7 @@ async fn handle_message(
                 return send(
                     &client.tx,
                     ErrorCode::AlreadyInRoom,
-                    "ești deja într-o cameră",
+                    "Ești deja într-o cameră.",
                 );
             }
             match state.registry.get(&code) {
@@ -228,7 +228,9 @@ async fn handle_message(
                 None => send(
                     &client.tx,
                     ErrorCode::RoomNotFound,
-                    format!("nu există camera {code}"),
+                    format!(
+                        "Nu există camera {code}. Verifică codul; o cameră goală se închide după câteva minute."
+                    ),
                 ),
             }
         }
@@ -240,7 +242,7 @@ async fn handle_message(
                 })
                 .await;
             }
-            None => send(&client.tx, ErrorCode::NotInRoom, "nu ești în nicio cameră"),
+            None => send(&client.tx, ErrorCode::NotInRoom, "Nu ești în nicio cameră."),
         },
         // Cererile de redare, de coadă și de voce merg la actorul camerei, care le
         // validează și le aplică în ordine (vezi room/playback.rs).
@@ -266,7 +268,7 @@ async fn handle_message(
                 })
                 .await;
             }
-            None => send(&client.tx, ErrorCode::NotInRoom, "nu ești în nicio cameră"),
+            None => send(&client.tx, ErrorCode::NotInRoom, "Nu ești în nicio cameră."),
         },
     }
 }
@@ -301,7 +303,11 @@ fn send(tx: &ClientTx, code: ErrorCode, message: impl Into<String>) {
 
 fn internal<T>(tx: &ClientTx, e: impl std::fmt::Display) -> Option<T> {
     tracing::error!("eroare internă: {e}");
-    send(tx, ErrorCode::Internal, "eroare internă a serverului");
+    send(
+        tx,
+        ErrorCode::Internal,
+        "Serverul a avut o problemă. Încearcă din nou.",
+    );
     None
 }
 
