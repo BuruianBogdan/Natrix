@@ -24,7 +24,7 @@
     {#if voice.connected && !voice.micOff}
       <MicMeter />
       {#if voice.settings?.mode === "ptt"}
-        <p class="muted small">Ține apăsat <b>{keyLabel(voice.settings.ptt_key)}</b> ca să vorbești (cu Natrix în față).</p>
+        <p class="muted small">Ține apăsat <b>{keyLabel(voice.settings.ptt_key)}</b> ca să vorbești. Pentru joc alege o scurtătură globală în Setări.</p>
       {/if}
     {/if}
     <button class="ghost" onclick={voice.leave}>Ieși din voice</button>

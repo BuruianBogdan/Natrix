@@ -5,10 +5,11 @@ use crate::{
 };
 use futures_util::{SinkExt, StreamExt};
 use natrix_protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
-use natrix_sync::Sample;
+use natrix_sync::{Sample, low_power};
 use rand::RngExt;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -16,7 +17,6 @@ use tokio_tungstenite::tungstenite::Message;
 const BACKOFF_START: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 /// Dacă un Ping rămâne fără răspuns atât timp, considerăm conexiunea moartă.
-/// (Ping-urile pleacă la 1–10 s; intervalul îl decide `ClockSync`.)
 const PONG_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Cum s-a terminat o sesiune.
@@ -121,7 +121,7 @@ pub(crate) async fn run(
                         client.update(|s| s.room = None);
                     }
                     Some(NetCommand::SetName(name)) => client.config.name = name,
-                    Some(NetCommand::Voice(_)) => {}
+                    Some(NetCommand::Voice(_) | NetCommand::Wake) => {}
                     Some(NetCommand::CreateRoom) | Some(NetCommand::Room(_)) => client.local_error("nu ești conectat la server; încearcă din nou în câteva secunde"),
                 },
             }
@@ -154,8 +154,9 @@ impl Client {
         // cu Ping-uri dese. Primul Ping pleacă imediat.
         self.shared.clock.lock().unwrap().reset();
         let mut next_ping = tokio::time::Instant::now();
-        // Momentul ultimului Ping fără răspuns (pentru detectarea conexiunii moarte).
-        let mut waiting_since: Option<Instant> = None;
+        // Până când așteptăm răspuns la cel mai vechi Ping fără Pong (pentru
+        // detectarea conexiunii moarte, oricât de rare ar fi ping-urile).
+        let mut pong_deadline: Option<tokio::time::Instant> = None;
 
         loop {
             tokio::select! {
@@ -174,7 +175,7 @@ impl Client {
                         }
                     };
                     if matches!(msg, ServerMessage::Pong { .. }) {
-                        waiting_since = None;
+                        pong_deadline = None;
                     }
                     if let Some(end) = self.on_server(msg, &mut ws, backoff).await {
                         return end;
@@ -196,10 +197,18 @@ impl Client {
                             self.desired_room = Some(code.clone());
                             // Înainte de `Welcome` doar o ținem minte: intrarea
                             // o face `on_server`, altfel am intra de două ori.
-                            if self.shared.status.lock().unwrap().state
-                                != ConnectionState::Connected
-                            {
+                            let (state, current) = {
+                                let s = self.shared.status.lock().unwrap();
+                                (s.state, s.room.clone())
+                            };
+                            if state != ConnectionState::Connected {
                                 continue;
+                            }
+                            // Serverul nu ne mută singur dintr-o cameră în alta.
+                            if current.is_some_and(|c| c != code)
+                                && let Err(e) = send(&mut ws, &ClientMessage::LeaveRoom).await
+                            {
+                                return SessionEnd::Lost(e);
                             }
                             ClientMessage::JoinRoom { code }
                         }
@@ -209,24 +218,32 @@ impl Client {
                         }
                         Some(NetCommand::Room(r)) => self.room_message(r),
                         Some(NetCommand::Voice(m)) => m,
+                        Some(NetCommand::Wake) => {
+                            next_ping = tokio::time::Instant::now();
+                            continue;
+                        }
                     };
                     if let Err(e) = send(&mut ws, &msg).await {
                         return SessionEnd::Lost(e);
                     }
                 }
                 _ = tokio::time::sleep_until(next_ping) => {
-                    if waiting_since.is_some_and(|t| t.elapsed() > PONG_TIMEOUT) {
-                        return SessionEnd::Lost("serverul nu mai răspunde".into());
-                    }
                     let client_time_ms = self.shared.local_now_ms() as u64;
                     if let Err(e) = send(&mut ws, &ClientMessage::Ping { client_time_ms }).await {
                         return SessionEnd::Lost(e);
                     }
-                    waiting_since.get_or_insert_with(Instant::now);
+                    let now = tokio::time::Instant::now();
+                    pong_deadline.get_or_insert(now + PONG_TIMEOUT);
                     // Des la început (1 s), rar după ce ceasul e stabil (10 s).
-                    // Dacă așteptăm un Pong, verificăm din nou mai repede.
-                    let interval = self.shared.clock.lock().unwrap().next_ping_interval();
-                    next_ping = tokio::time::Instant::now() + interval.min(PONG_TIMEOUT);
+                    let (stable, interval) = {
+                        let clock = self.shared.clock.lock().unwrap();
+                        (clock.is_stable(), clock.next_ping_interval())
+                    };
+                    let low_power = self.shared.low_power.load(Ordering::Relaxed);
+                    next_ping = now + if stable && low_power { low_power::PING_INTERVAL } else { interval };
+                }
+                _ = tokio::time::sleep_until(pong_deadline.unwrap_or(next_ping)), if pong_deadline.is_some() => {
+                    return SessionEnd::Lost("serverul nu mai răspunde".into());
                 }
             }
         }
@@ -276,7 +293,10 @@ impl Client {
                 self.update(|s| s.room = Some(code));
             }
             ServerMessage::RoomLeft => {
-                self.desired_room = None;
+                // La mutarea în altă cameră, `desired_room` e deja cea nouă.
+                if self.desired_room == self.shared.status.lock().unwrap().room {
+                    self.desired_room = None;
+                }
                 self.update(|s| s.room = None);
             }
             ServerMessage::Pong {

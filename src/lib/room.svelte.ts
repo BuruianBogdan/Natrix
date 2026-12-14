@@ -20,6 +20,8 @@ class RoomStore {
   /** Ce lipsește din biblioteca mea / ce piesă locală corespunde (din Rust). */
   local = $state<LocalStatus>({ missing: [], local_ids: {} });
   /** Cine a confirmat piesa curentă în starea Waiting. */
+  /** Cod primit printr-un link cât eram în altă cameră: întrebăm întâi. */
+  invite = $state<string | null>(null);
   readiness = $state<{ item: string; ready: string[]; missing: string[] } | null>(null);
   private errorTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -62,10 +64,19 @@ class RoomStore {
 
   async init() {
     await listen<LocalStatus>("room://local", (e) => (this.local = e.payload));
+    await listen<string>("room://invite", (e) => (this.invite = e.payload));
+    await listen<string>("ui://error", (e) => this.showError(e.payload));
     await netApi.subscribe((e) => this.onEvent(e));
     this.profile = await netApi.getProfile();
+    await this.refresh();
+  }
+
+  /** Recitește starea din Rust (la pornire și când fereastra redevine vizibilă). */
+  async refresh() {
     this.status = await netApi.getConnectionStatus();
     this.room = await netApi.getRoom();
+    this.local = (await netApi.getLocalStatus()) ?? this.local;
+    this.readiness = null;
   }
 
   async setName(name: string) {

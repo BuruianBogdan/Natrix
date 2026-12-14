@@ -182,8 +182,17 @@ pub fn seek(state: State<'_, AppState>, position_ms: u64) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn set_volume(state: State<'_, AppState>, volume: f32) -> CmdResult<()> {
-    send(&state, Command::SetVolume(volume))
+pub fn get_volume(state: State<'_, AppState>) -> f32 {
+    state.net.settings.lock().unwrap().music_volume
+}
+
+/// `save = false` cât timp se trage de slider (nu scriem fișierul la fiecare pas).
+#[tauri::command]
+pub fn set_volume(state: State<'_, AppState>, volume: f32, save: bool) -> CmdResult<()> {
+    let volume = volume.clamp(0.0, 1.0);
+    state.net.settings.lock().unwrap().music_volume = volume;
+    send(&state, Command::SetVolume(volume))?;
+    if save { state.net.save() } else { Ok(()) }
 }
 
 #[tauri::command]
@@ -198,7 +207,7 @@ pub fn previous(state: State<'_, AppState>) -> CmdResult<()> {
 
 /// Comenzile player-ului doar pun un mesaj în canal: durează microsecunde,
 /// deci pot rula sincron.
-fn send(state: &AppState, cmd: Command) -> CmdResult<()> {
+pub fn send(state: &AppState, cmd: Command) -> CmdResult<()> {
     if state.audio.send(cmd) {
         Ok(())
     } else {

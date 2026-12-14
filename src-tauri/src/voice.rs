@@ -40,6 +40,7 @@ pub fn start(
         }),
         on_status: Box::new(move |status| {
             let _ = app.emit("voice://status", status);
+            crate::shell::poke(&app);
         }),
     };
     // Actorul e un task tokio; `block_on` ne dă doar runtime-ul.

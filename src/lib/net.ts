@@ -123,6 +123,8 @@ export const netApi = {
   leaveRoom: () => invoke<void>("leave_room"),
   getConnectionStatus: () => invoke<ConnectionStatus | null>("get_connection_status"),
   getRoom: () => invoke<RoomView | null>("get_room"),
+  getLocalStatus: () => invoke<LocalStatus | null>("get_local_status"),
+  inviteLink: (code: string) => invoke<string>("invite_link", { code }),
 
   // Redarea comună (cererile pleacă la server; versiunea o pune clientul Rust).
   play: (queueItemId: string | null = null) => invoke<void>("room_play", { queueItemId }),

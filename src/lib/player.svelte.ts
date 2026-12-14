@@ -1,8 +1,14 @@
 // Starea player-ului în UI, ca obiect reactiv Svelte 5 (runes).
 // Sursa de adevăr rămâne motorul Rust; aici doar oglindim ce ne trimite.
 import { api, type AudioEvent, type LibraryTrack, type PlayerState, type SyncReport } from "./api";
+import { listen } from "@tauri-apps/api/event";
 import { netApi } from "./net";
 import { rooms } from "./room.svelte";
+import { ui } from "./ui.svelte";
+
+/** De câte ori pe secundă mișcăm bara de progres. Se mută cu câțiva pixeli pe
+ *  secundă, deci 60 de cadre ar fi muncă degeaba. */
+const PROGRESS_FPS = 10;
 
 class Player {
   state = $state<PlayerState>({ state: "Idle" });
@@ -12,7 +18,7 @@ class Player {
   /** Poziția afișată, interpolată între tick-uri (Rust trimite doar de 4x/s). */
   position = $state(0);
   duration = $state(0);
-  volume = $state(Number(localStorage.getItem("natrix.volume") ?? "0.8"));
+  volume = $state(0.8);
   current = $state<LibraryTrack | null>(null);
   coverUrl = $state<string | null>(null);
   error = $state<string | null>(null);
@@ -29,16 +35,26 @@ class Player {
 
   async init() {
     await api.subscribePlayer((e) => this.onEvent(e));
-    await api.setVolume(this.volume);
-    // Bucla de animație: mișcă bara de progres lin între tick-uri.
-    const frame = () => {
-      if (this.isPlaying) {
-        const p = this.basePosition + (performance.now() - this.baseTime);
-        this.position = this.duration > 0 ? Math.min(p, this.duration) : p;
-      }
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
+    // Volumul stă acum în setările din Rust (îl schimbă și scurtăturile
+    // globale); cel salvat de versiunile vechi se mută o singură dată.
+    const old = localStorage.getItem("natrix.volume");
+    if (old !== null) {
+      await api.setVolume(Number(old), true);
+      localStorage.removeItem("natrix.volume");
+    }
+    this.volume = await api.getVolume();
+    await listen<number>("player://volume", (e) => (this.volume = e.payload));
+    // Mișcăm bara de progres lin între tick-uri, doar cât se redă și se vede.
+    $effect.root(() => {
+      $effect(() => {
+        if (!this.isPlaying || !ui.awake) return;
+        const timer = setInterval(() => {
+          const p = this.basePosition + (performance.now() - this.baseTime);
+          this.position = this.duration > 0 ? Math.min(p, this.duration) : p;
+        }, 1000 / PROGRESS_FPS);
+        return () => clearInterval(timer);
+      });
+    });
   }
 
   setTracks(tracks: LibraryTrack[]) {
@@ -144,10 +160,10 @@ class Player {
     return rooms.inRoom ? rooms.request(netApi.seek(ms)) : api.seek(ms);
   }
 
-  setVolume(v: number) {
+  /** `save` abia când s-a dat drumul la slider. */
+  setVolume(v: number, save: boolean) {
     this.volume = v;
-    localStorage.setItem("natrix.volume", String(v));
-    return api.setVolume(v);
+    return api.setVolume(v, save);
   }
 }
 

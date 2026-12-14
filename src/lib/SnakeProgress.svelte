@@ -35,8 +35,13 @@
 
 <div class="snake" class:disabled>
   <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">
-    <path d={path} class="body" pathLength="1" />
-    <path d={path} class="fill" pathLength="1" stroke-dasharray="{fraction} 1" />
+    <path d={path} class="body" />
+  </svg>
+  <!-- Partea parcursă: același corp, tăiat în dreptul capului. (Cu
+       `stroke-dasharray` umplutura o lua înaintea capului: lungimea liniei nu
+       ține cont de întinderea SVG-ului pe lățime.) -->
+  <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true" style:clip-path="inset(-10px {(1 - fraction) * 100}% -10px -10px)">
+    <path d={path} class="fill" />
   </svg>
   {#if !disabled}
     <!-- capul e desenat în HTML ca să rămână rotund indiferent de lățime -->

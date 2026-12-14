@@ -23,6 +23,7 @@ natrix-sync = { path = "crates/sync" }
 natrix-jam = { path = "crates/jam" }
 natrix-decode = { path = "crates/decode" }
 natrix-voice = { path = "crates/voice" }
+natrix-desktop = { path = "crates/desktop" }
 
 # Externe
 serde = { version = "1", features = ["derive"] }

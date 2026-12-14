@@ -27,3 +27,14 @@ pub use calibration::{LatencyEstimate, estimate_latency};
 pub use clock::{ClockConfig, ClockSync, Sample};
 pub use drift::{Correction, DriftConfig, DriftController};
 pub use natrix_protocol::RoomPlayback;
+
+/// Ritmurile modului economic (fereastra ascunsă, de obicei în timpul unui
+/// joc). Stau aici ca simularea de precizie să le verifice pe cele reale.
+pub mod low_power {
+    use std::time::Duration;
+
+    /// Pauza dintre Ping-uri, după ce estimarea ceasului e stabilă.
+    pub const PING_INTERVAL: Duration = Duration::from_secs(20);
+    /// Pauza dintre verificările de drift, cât nu e nimic de corectat.
+    pub const DRIFT_INTERVAL: Duration = Duration::from_secs(2);
+}

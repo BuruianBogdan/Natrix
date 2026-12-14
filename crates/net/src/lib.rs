@@ -31,6 +31,7 @@ mod session;
 use natrix_protocol::{ClientMessage, ServerMessage, TrackInfo};
 use natrix_sync::ClockSync;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -136,6 +137,8 @@ pub(crate) enum NetCommand {
     Room(RoomRequest),
     /// Un mesaj de voce, trimis ca atare (nu are versiune).
     Voice(ClientMessage),
+    /// Am ieșit din modul economic: măsurăm ceasul chiar acum.
+    Wake,
     Shutdown,
 }
 
@@ -147,6 +150,8 @@ pub(crate) struct Shared {
     /// Originea ceasului local (monoton). Toți timpii locali din Ping/Pong
     /// sunt milisecunde de la acest moment.
     pub origin: Instant,
+    /// Modul economic (vezi `NetClient::set_low_power`).
+    pub low_power: AtomicBool,
 }
 
 impl Shared {
@@ -183,6 +188,7 @@ impl NetClient {
             }),
             clock: Mutex::new(ClockSync::default()),
             origin: Instant::now(),
+            low_power: AtomicBool::new(false),
         });
         tokio::spawn(session::run(config, cmd_rx, evt_tx, Arc::clone(&shared)));
         (
@@ -219,6 +225,14 @@ impl NetClient {
     /// cameră, vocea o ia oricum de la capăt (vezi `natrix-voice`).
     pub fn voice(&self, message: ClientMessage) {
         let _ = self.commands.send(NetCommand::Voice(message));
+    }
+
+    /// Modul economic: cât fereastra e ascunsă, ping-urile se răresc. La
+    /// ieșire pleacă imediat unul.
+    pub fn set_low_power(&self, on: bool) {
+        if self.shared.low_power.swap(on, Ordering::Relaxed) && !on {
+            let _ = self.commands.send(NetCommand::Wake);
+        }
     }
 
     /// Schimbă numele afișat (clientul se reconectează și revine în cameră).

@@ -25,12 +25,17 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 - Fiecare ascultă **propria copie** a piesei. Aplicația o caută în biblioteca ta după hash, apoi după titlu + artist + durată. Dacă nu o ai, vezi „Lipsește la tine” și ai liniște până la următoarea. Nu se transferă niciun fișier.
 - Host-ul poate activa „Doar eu controlez redarea”. Ceilalți pot doar să adauge în coadă.
 - **Corecția de drift:** la fiecare ~500 ms, playerul își compară poziția cu cea a camerei. Sub 30 ms nu face nimic. Între 30 și 500 ms ajustează ușor viteza (implicit maxim ±2%). Peste 500 ms face seek.
-- **Setări audio:** alegerea plăcii de sunet, plus un offset de latență per dispozitiv (pentru căștile Bluetooth care își raportează greșit întârzierea), cu un asistent de calibrare pe bază de metronom. Latența raportată de sistem se compensează automat.
+- **Audio (din Setări):** alegerea plăcii de sunet, plus un offset de latență per dispozitiv (pentru căștile Bluetooth care își raportează greșit întârzierea), cu un asistent de calibrare pe bază de metronom. Latența raportată de sistem se compensează automat.
 - **Motor audio propriu:** poziția vine din contorul de eșantioane redate de placa de sunet. Piesele din coada locală se leagă fără pauză (gapless). Pauza, play-ul și seek-ul se fac cu rampă de volum, fără pocnituri.
 - **Voce în cameră:** intri în voce cu un buton, vorbești prin activare vocală (prag reglabil) sau push-to-talk, îți poți opri microfonul sau tot sunetul (deafen), reglezi volumul fiecărui prieten și vezi cine vorbește. Codare Opus, transport criptat (QUIC), fără ca prietenii să-ți vadă IP-ul. Serverul doar retransmite pachetele, nu le decodează și nu le păstrează.
 - **Microfon curat:** filtru trece-sus, nivel reglat automat (AGC), suprimarea zgomotului (RNNoise) și, pentru cine ascultă din boxe, anularea ecoului. Testul de microfon te lasă să te auzi exact ca prietenii, fără să trimită nimic.
 - **Ducking:** când vorbește un prieten, muzica scade lin (implicit cu 12 dB, reglabil sau oprit) și revine după aceea.
 - **Robustețe:** vocea revine singură după o cădere de rețea, iar dacă scoți căștile, redarea și microfonul trec pe dispozitivul implicit și se întorc când le conectezi la loc.
+- **În fundal, cât joci:** închiderea ferestrei o ascunde în tray (bara de meniu pe macOS), iar muzica și vocea continuă. Iconița are un punct verde când vorbești și unul roșu când microfonul e pe mut, iar din meniul ei ai play/pauză, skip, mut, deafen, camera curentă și ieșirea.
+- **Scurtături globale**, care merg și cu jocul în față: push-to-talk, mut, deafen, play/pauză, skip, volumul muzicii. Le alegi în Setări → Scurtături; aplicația refuză combinațiile deja folosite, pe cele ale sistemului și tastele cu care scrii.
+- **Overlay:** arată peste joc piesa și cine vorbește; alegi poziția, mărimea și opacitatea. E o fereastră separată prin care trec click-urile, fără injecție în joc. Merge doar peste jocuri în modul windowed sau borderless.
+- **Mod gaming:** cât fereastra nu se vede, interfața nu mai desenează nimic, iar ping-ul și verificările de drift se răresc.
+- **Linkuri de invitație** `natrix://join/<cod>`, pornire odată cu sistemul (implicit oprită) și notificări discrete, care se pot opri (cineva a intrat în cameră, piesa îți lipsește).
 - **Ecran de Debug** (Ctrl/Cmd+Shift+D): cifrele vocii (lățime de bandă, jitter buffer, pachete refăcute), offset-ul ceasului, RTT, poziția așteptată și cea reală, drift-ul, corecția activă și versiunea stării.
 
 ## Stack
@@ -63,6 +68,7 @@ Fiecare participant redă **propria copie locală** a piesei. Piesele se recunos
 │   ├── sync/             # sincronizare: offset de ceas (NTP), ancora de redare
 │   ├── jam/              # redarea comună pe un calculator: cameră -> motor audio
 │   ├── voice/            # vocea: microfon, Opus, jitter buffer, QUIC
+│   ├── desktop/          # scurtături, linkuri, tray, overlay, notificări: logica fără Tauri
 │   ├── net/              # clientul de rețea: WebSocket, reconectare, ceas
 │   └── server/           # serverul: camere, coduri de invitație, releul de voce, SQLite
 ├── docs/PLAN.md          # planul complet
@@ -126,7 +132,7 @@ Serverul rulează pe calculatorul tău, iar prietenul ajunge la el printr-o reț
 3. Pornește serverul: `cargo run --release -p natrix-server`. Dacă sistemul întreabă, permite conexiunile de intrare. Se folosesc portul 8080 TCP (camere) și 8090 UDP (voce).
 4. Află-ți adresa: `tailscale ip -4` (sau din meniul Tailscale), ceva de forma `100.x.y.z`.
 5. Prietenul deschide Natrix → **Camere** → **Schimbă** (lângă adresa serverului) și scrie `100.x.y.z`. Tu rămâi pe `localhost`.
-6. Creezi o cameră, îi dai codul, apoi apăsați amândoi **Intră în voice**. Folosiți căști; dacă asculți din boxe, pornește „Anulează ecoul” din Setări audio → Voce.
+6. Creezi o cameră, îi dai codul, apoi apăsați amândoi **Intră în voice**. Folosiți căști; dacă asculți din boxe, pornește „Anulează ecoul” din Setări → Voce.
 
 La prima intrare în voce, sistemul cere acces la microfon. Pe macOS, dacă pornești aplicația din terminal sau din IntelliJ, permisiunea se cere pentru acel program. O refuzi din greșeală? *Configurări sistem → Intimitate și securitate → Microfon*.
 
@@ -161,6 +167,26 @@ cargo run -p natrix-net --example cli -- Bob K7MPQ2     # intră în camera K7MP
 
 Altă adresă de server: `NATRIX_SERVER_URL=ws://192.168.1.10:8080/ws`.
 
+### Tray, scurtături și linkuri
+
+- Scurtăturile implicite sunt Ctrl+Shift+F6 (mut), F7 (deafen), F8 (play/pauză), F9 (skip), F10 și F11 (volum). Push-to-talk nu are una implicită. Pe Mac, tastele F se apasă de obicei împreună cu **fn**.
+- Scurtăturile globale nu cer permisiunea *Accesibilitate* pe macOS: folosim doar înregistrarea de combinații a sistemului, nu citim tastatura.
+- O combinație înregistrată nu mai ajunge la alte programe, de aceea literele simple sunt refuzate. Tasta simplă pentru push-to-talk (implicit V) merge doar cu Natrix în față.
+- Pe macOS, linkurile `natrix://` merg doar cu aplicația împachetată (`npm run tauri build -- --bundles app`), nu în mod dev.
+- Pornește o singură instanță; a doua doar aduce fereastra în față. Cu `NATRIX_DATA_DIR` poți porni mai multe.
+- `Natrix --hidden` pornește direct în tray (așa o pornește și sistemul).
+
+## Consum
+
+Măsurat pe macOS, build de release, muzică în cameră plus voce cu suprimarea zgomotului, 60 s (procente dintr-un nucleu, memorie pentru toate procesele aplicației):
+
+| | Înainte (Faza 5) | Acum (Faza 6A) |
+|---|---|---|
+| Fereastra vizibilă | 40,9% CPU, 238 MB | 20,5% CPU, 247 MB |
+| Fereastra ascunsă | 12,5% CPU, 231 MB | 7,9% CPU, 164 MB |
+
+Cât e ascunsă, interfața consumă ~0,2%; restul e redarea și vocea. Overlay-ul pornit adaugă ~0,5% și ~50 MB.
+
 ## Comenzi utile
 
 ```bash
@@ -189,7 +215,10 @@ npm run tauri build                                      # build de release
   - [x] 5A: Opus, releu quinn, push-to-talk, detecție de voce, jitter buffer adaptiv
   - [x] 5B: AGC, suprimarea zgomotului, anularea ecoului, ducking, deafen, volum per persoană, test de microfon, schimbarea dispozitivelor din mers
   - [ ] de confirmat: conversație reală prin Tailscale, cu microfoane și căști
-- [ ] **Faza 6 – Gamer + polish:** tray, scurtături globale, overlay, suprimare zgomot, deploy, beta
+- [ ] **Faza 6 – Gamer + polish**
+  - [x] 6A: tray, scurtături globale, overlay, mod gaming, pornire cu sistemul, o singură instanță, linkuri `natrix://`, notificări
+  - [ ] de confirmat: scurtăturile și overlay-ul într-un joc real, pe Windows și macOS
+  - [ ] beta cu prietenii
 - [ ] **Faza 7 – Distribuție:** pachete nesemnate (cost zero), updater, raportare erori opt-in, GDPR
 - [ ] **Faza 8 – Mobil:** pluginuri Kotlin/Swift, redare în fundal, captură nativă
 - [ ] **Faza 9 – Scalare:** OAuth, Postgres, mai multe noduri, surse licențiate, rotație DJ

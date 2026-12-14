@@ -12,7 +12,7 @@
   let adjusting = $state<string | null>(null);
 
   let codeInput = $state("");
-  let copied = $state(false);
+  let copied = $state<"code" | "link" | null>(null);
   let connected = $derived(rooms.status?.state === "Connected");
   let validCode = $derived(normalizeCode(codeInput));
 
@@ -32,11 +32,12 @@
     serverInput = null;
   }
 
-  async function copyCode() {
+  async function copy(what: "code" | "link") {
     if (!rooms.room) return;
-    await navigator.clipboard.writeText(rooms.room.code);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+    const { code } = rooms.room;
+    await navigator.clipboard.writeText(what === "code" ? code : await netApi.inviteLink(code));
+    copied = what;
+    setTimeout(() => (copied = null), 1500);
   }
 
   // În starea Waiting: ✓ gata, ✗ îi lipsește piesa, … încă se încarcă.
@@ -64,8 +65,11 @@
       <div class="code-card">
         <span class="muted small">Cod de invitație</span>
         <div class="code">{prettyCode}</div>
-        <button class="ghost" onclick={copyCode}>{copied ? "✓ Copiat" : "Copiază codul"}</button>
-        <span class="muted small">Trimite-l prietenilor ca să intre în cameră.</span>
+        <div class="copy">
+          <button class="ghost" onclick={() => copy("code")}>{copied === "code" ? "✓ Copiat" : "Copiază cod"}</button>
+          <button class="ghost" onclick={() => copy("link")}>{copied === "link" ? "✓ Copiat" : "Copiază link"}</button>
+        </div>
+        <span class="muted small">Linkul deschide Natrix direct în cameră.</span>
       </div>
 
       <VoicePanel />
@@ -407,5 +411,15 @@
   }
   .leave:hover {
     background: var(--danger-bg);
+  }
+  .copy {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .copy button {
+    flex: 1;
+    padding-inline: 0.4rem;
+    font-size: 0.82rem;
+    white-space: nowrap;
   }
 </style>

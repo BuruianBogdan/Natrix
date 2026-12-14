@@ -93,7 +93,8 @@
       max="1"
       step="0.01"
       value={player.volume}
-      oninput={(e) => player.setVolume(Number(e.currentTarget.value))}
+      oninput={(e) => player.setVolume(Number(e.currentTarget.value), false)}
+      onchange={(e) => player.setVolume(Number(e.currentTarget.value), true)}
     />
   </div>
 

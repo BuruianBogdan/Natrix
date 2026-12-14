@@ -1,7 +1,7 @@
 <script lang="ts">
   // VU-metrul microfonului. Cu `editable`, pragul activării vocale se trage
   // direct peste nivel: îl pui puțin deasupra zgomotului din cameră.
-  import { onMount } from "svelte";
+  import { ui } from "./ui.svelte";
   import { voice, type MicLevel } from "./voice.svelte";
 
   let { editable = false }: { editable?: boolean } = $props();
@@ -12,12 +12,11 @@
   // -80 dB = 0%, 0 dB = 100% (aceeași scară pentru nivel și prag).
   const percent = (db: number) => Math.min(100, Math.max(0, ((db + 80) / 80) * 100));
 
-  onMount(() => {
+  $effect(() => {
+    if (!live || !ui.awake) return;
     // De ~6 ori pe secundă și fără animație CSS: indicatorul nu are voie să
     // consume mai mult decât vocea însăși (animația redesena la 60 fps).
-    const timer = setInterval(async () => {
-      if (live && !document.hidden) mic = await voice.level();
-    }, 160);
+    const timer = setInterval(async () => (mic = await voice.level()), 160);
     return () => clearInterval(timer);
   });
 </script>

@@ -1,9 +1,9 @@
 <script lang="ts">
   // Ecranul de Debug (Ctrl/Cmd+Shift+D): ceasul, ancora camerei și
   // corecția de drift, ca să vezi exact cât de bine e sincronizat playerul.
-  import { onMount } from "svelte";
   import { player } from "./player.svelte";
   import { rooms } from "./room.svelte";
+  import { ui } from "./ui.svelte";
   import { voice, type VoiceStats } from "./voice.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -11,7 +11,8 @@
   // Vocea: cifrele și lățimea de bandă, măsurate din secundă în secundă.
   let vs = $state<VoiceStats | null>(null);
   let kbps = $state({ up: 0, down: 0 });
-  onMount(() => {
+  $effect(() => {
+    if (!ui.awake) return;
     const timer = setInterval(async () => {
       const now = await voice.stats();
       if (now && vs) {

@@ -1,12 +1,23 @@
 <script lang="ts">
-  // Setări audio: offset-ul de latență al dispozitivului (ex. căști
+  // Setările. Fila de ieșire e aici: offset-ul de latență al dispozitivului (ex. căști
   // Bluetooth) și un asistent de calibrare cu metronom.
   import { onMount } from "svelte";
   import { api } from "./api";
-  import { ui } from "./ui.svelte";
+  import BackgroundSettings from "./BackgroundSettings.svelte";
+  import OverlaySettings from "./OverlaySettings.svelte";
+  import ShortcutSettings from "./ShortcutSettings.svelte";
+  import { ui, type SettingsTab } from "./ui.svelte";
   import VoiceSettings from "./VoiceSettings.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
+
+  const TABS: [SettingsTab, string][] = [
+    ["output", "Audio"],
+    ["voice", "Voce"],
+    ["shortcuts", "Scurtături"],
+    ["overlay", "Overlay"],
+    ["background", "Fundal"],
+  ];
 
   let latency = $state(0);
   let saved = $state(0);
@@ -82,16 +93,23 @@
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="dialog">
     <header>
-      <h2>Setări audio</h2>
+      <h2>Setări</h2>
       <button class="icon" onclick={onclose} title="Închide">✕</button>
     </header>
     <nav>
-      <button class:active={ui.settings === "output"} onclick={() => (ui.settings = "output")}>Ieșire și sincronizare</button>
-      <button class:active={ui.settings === "voice"} onclick={() => (ui.settings = "voice")}>Voce</button>
+      {#each TABS as [tab, label] (tab)}
+        <button class:active={ui.settings === tab} onclick={() => (ui.settings = tab)}>{label}</button>
+      {/each}
     </nav>
 
     {#if ui.settings === "voice"}
       <VoiceSettings />
+    {:else if ui.settings === "shortcuts"}
+      <ShortcutSettings />
+    {:else if ui.settings === "overlay"}
+      <OverlaySettings />
+    {:else if ui.settings === "background"}
+      <BackgroundSettings />
     {:else}
 
     <section>
@@ -167,12 +185,14 @@
     inset: 0;
     background: var(--overlay);
     display: grid;
-    place-items: center;
+    /* Ancorat sus: filele nu își schimbă locul după cât de lungă e fiecare. */
+    place-items: start center;
+    padding-top: 4rem;
     z-index: 10;
   }
   .dialog {
-    width: 440px;
-    max-height: calc(100vh - 4rem);
+    width: 470px;
+    max-height: calc(100vh - 9rem);
     overflow-y: auto;
     background: var(--panel);
     border: 1px solid var(--border);
