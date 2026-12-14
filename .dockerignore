@@ -1,5 +1,6 @@
 # Ce NU trimitem în contextul Docker (build mai rapid, imagine curată).
 target/
+data/
 node_modules/
 build/
 .svelte-kit/

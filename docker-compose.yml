@@ -1,0 +1,30 @@
+# Serverul Natrix în Docker. Pornire: docker compose up --build --detach
+# (sau ./scripts/start-server.sh --docker, care arată și adresele).
+name: natrix
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: crates/server/Dockerfile
+    image: natrix-server
+    restart: unless-stopped
+    ports:
+      - "${NATRIX_PORT:-8080}:8080/tcp" # camere și sincronizare (WebSocket)
+      # Portul de voce trebuie să fie ACELAȘI afară și înăuntru: serverul îl
+      # spune aplicațiilor.
+      - "${NATRIX_VOICE_PORT:-8090}:${NATRIX_VOICE_PORT:-8090}/udp"
+    environment:
+      NATRIX_VOICE_PORT: ${NATRIX_VOICE_PORT:-8090}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - data:/data # dispozitivele cunoscute și istoricul camerelor
+    healthcheck:
+      # Imaginea nu are curl: bash știe singur să deschidă un port.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  data:

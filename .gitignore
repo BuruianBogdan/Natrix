@@ -18,3 +18,6 @@ target/
 *.db
 *.db-wal
 *.db-shm
+
+# Datele serverului pornit cu scripts/start-server.sh
+/data/
