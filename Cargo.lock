@@ -2918,6 +2918,7 @@ version = "0.1.0"
 dependencies = [
  "natrix-audio",
  "natrix-core",
+ "natrix-desktop",
  "natrix-jam",
  "natrix-library",
  "natrix-net",

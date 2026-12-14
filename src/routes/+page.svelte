@@ -14,8 +14,6 @@
   import { ui } from "$lib/ui.svelte";
   import { voice } from "$lib/voice.svelte";
 
-  type Screen = "library" | "rooms";
-  let screen = $state<Screen>("library");
   let ready = $state(false);
   let editingName = $state(false);
   let showDebug = $state(false);
@@ -23,11 +21,26 @@
   let askName = $derived(ready && (!rooms.profile?.display_name || editingName));
 
   onMount(async () => {
-    player.init();
+    await player.init();
     await rooms.init();
     await voice.init();
+    await ui.init(() => {
+      rooms.refresh();
+      voice.refresh();
+    });
     ready = true;
   });
+
+  // Am intrat într-o cameră (și printr-un link): o arătăm.
+  let roomCode = $derived(rooms.room?.code);
+  $effect(() => {
+    if (roomCode) ui.screen = "rooms";
+  });
+
+  function acceptInvite() {
+    if (rooms.invite) rooms.join(rooms.invite);
+    rooms.invite = null;
+  }
 
   // Space = play/pauză, dar nu când scrii într-un câmp de text.
   // Ctrl/Cmd+Shift+D = ecranul de Debug (ascuns).
@@ -64,14 +77,14 @@
         </div>
       </div>
       <nav>
-        <button class="nav-item" class:active={screen === "library"} onclick={() => (screen = "library")}>
+        <button class="nav-item" class:active={ui.screen === "library"} onclick={() => (ui.screen = "library")}>
           Bibliotecă
         </button>
-        <button class="nav-item" class:active={screen === "rooms"} onclick={() => (screen = "rooms")}>
+        <button class="nav-item" class:active={ui.screen === "rooms"} onclick={() => (ui.screen = "rooms")}>
           Camere
           {#if rooms.room}<span class="pill">{rooms.room.members.length}</span>{/if}
         </button>
-        <button class="nav-item" onclick={() => (ui.settings = "output")}>Setări audio</button>
+        <button class="nav-item" onclick={() => (ui.settings = "output")}>Setări</button>
       </nav>
       <div class="me">
         <button class="me-name" title="Schimbă numele" onclick={() => (editingName = true)}>
@@ -80,7 +93,7 @@
         <ConnectionBadge />
       </div>
     </aside>
-    {#if screen === "library"}
+    {#if ui.screen === "library"}
       <LibraryView />
     {:else}
       <RoomsView />
@@ -99,6 +112,18 @@
 
 {#if askName}
   <NameDialog onclose={() => (editingName = false)} />
+{/if}
+
+{#if rooms.invite && rooms.room}
+  <div class="backdrop">
+    <div class="invite" role="alertdialog" aria-label="Invitație în altă cameră">
+      <p>Ai deschis un link către camera <b>{rooms.invite}</b>. Ieși din camera {rooms.room.code} și intri acolo?</p>
+      <div>
+        <button class="ghost" onclick={() => (rooms.invite = null)}>Rămân aici</button>
+        <button class="primary" onclick={acceptInvite}>Intră în {rooms.invite}</button>
+      </div>
+    </div>
+  </div>
 {/if}
 
 {#if rooms.error}
@@ -292,6 +317,34 @@
   }
   .me-name:hover {
     color: var(--accent);
+  }
+  /* Fereastra nu se vede: nicio animație (vezi ui.svelte.ts). */
+  :global(.asleep *) {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--overlay);
+    display: grid;
+    place-items: center;
+    z-index: 15;
+  }
+  .invite {
+    width: 360px;
+    padding: 1.25rem 1.5rem;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+  .invite p {
+    margin: 0 0 1rem;
+  }
+  .invite div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
   }
   .toast {
     position: fixed;

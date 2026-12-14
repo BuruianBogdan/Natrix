@@ -57,7 +57,8 @@ export const api = {
   pause: () => invoke<void>("pause"),
   resume: () => invoke<void>("resume"),
   seek: (positionMs: number) => invoke<void>("seek", { positionMs: Math.round(positionMs) }),
-  setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
+  getVolume: () => invoke<number>("get_volume"),
+  setVolume: (volume: number, save: boolean) => invoke<void>("set_volume", { volume, save }),
   next: () => invoke<void>("next"),
   previous: () => invoke<void>("previous"),
 

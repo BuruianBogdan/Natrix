@@ -4,7 +4,8 @@
 use crate::AppState;
 use crate::settings::Settings;
 use natrix_audio::{AudioHandle, VoiceBus};
-use natrix_jam::{PendingReady, RoomPlayer};
+use natrix_desktop::notice::{MissingWatch, Notice};
+use natrix_jam::{LocalStatus, PendingReady, RoomPlayer};
 use natrix_net::{ConnectionStatus, NetClient, NetConfig, NetEvent, RoomRequest};
 use natrix_protocol::{
     Member, RoomPlayback, ServerMessage, TrackId, TrackInfo, VoiceMember, normalize_code,
@@ -12,6 +13,7 @@ use natrix_protocol::{
 use natrix_voice::Voice;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
@@ -47,6 +49,12 @@ pub struct NetState {
     pub pending_ready: Arc<Mutex<Option<PendingReady>>>,
     /// Vocea (microfon, conexiunea QUIC, redarea prietenilor).
     pub voice: Arc<Voice>,
+    /// Ultima stare locală (ce piese lipsesc), pentru interfață.
+    pub local: Arc<Mutex<Option<LocalStatus>>>,
+    /// Modul economic: cât e activ, interfața nu primește nimic.
+    pub low_power: Arc<AtomicBool>,
+    /// Camera dintr-un link `natrix://`, sosit înainte să avem conexiune.
+    pending_join: Mutex<Option<String>>,
     audio: AudioHandle,
     db_path: PathBuf,
     app: AppHandle,
@@ -59,6 +67,7 @@ impl NetState {
         db_path: PathBuf,
         app: AppHandle,
         voice_bus: VoiceBus,
+        low_power: Arc<AtomicBool>,
     ) -> Self {
         let client = Arc::new(Mutex::new(None));
         let settings = Settings::load(&settings_path);
@@ -71,6 +80,9 @@ impl NetState {
             room: Arc::new(Mutex::new(None)),
             channel: Arc::new(Mutex::new(None)),
             pending_ready: Arc::new(Mutex::new(None)),
+            local: Arc::default(),
+            low_power,
+            pending_join: Mutex::new(None),
             audio,
             db_path,
             app,
@@ -90,8 +102,17 @@ impl NetState {
             name,
             device_token: settings.device_token,
         });
-        // Clientul vechi (dacă există) se închide la drop.
-        *self.client.lock().unwrap() = Some(client);
+        client.set_low_power(self.low_power.load(Ordering::Relaxed));
+        {
+            // Ținem `pending_join` blocat până punem clientul, ca un link venit
+            // chiar acum să nu se piardă între cele două (vezi `join_link`).
+            let mut pending = self.pending_join.lock().unwrap();
+            if let Some(code) = pending.take() {
+                client.join_room(code);
+            }
+            // Clientul vechi (dacă există) se închide la drop.
+            *self.client.lock().unwrap() = Some(client);
+        }
         *self.room.lock().unwrap() = None;
         let player = RoomPlayer::new(
             self.audio.clone(),
@@ -99,7 +120,9 @@ impl NetState {
             Arc::clone(&self.client),
             {
                 let app = self.app.clone();
-                Box::new(move |status| {
+                let local = Arc::clone(&self.local);
+                Box::new(move |status: LocalStatus| {
+                    *local.lock().unwrap() = Some(status.clone());
                     let _ = app.emit("room://local", status);
                 })
             },
@@ -107,13 +130,30 @@ impl NetState {
         );
         tauri::async_runtime::spawn(forward(
             events,
-            Arc::clone(&self.channel),
-            Arc::clone(&self.room),
-            Arc::clone(&self.settings),
-            self.settings_path.clone(),
-            player,
-            Arc::clone(&self.voice),
+            Forward {
+                channel: Arc::clone(&self.channel),
+                room: Arc::clone(&self.room),
+                settings: Arc::clone(&self.settings),
+                settings_path: self.settings_path.clone(),
+                player,
+                voice: Arc::clone(&self.voice),
+                local: Arc::clone(&self.local),
+                low_power: Arc::clone(&self.low_power),
+                missing: MissingWatch::default(),
+                app: self.app.clone(),
+            },
         ));
+        crate::shell::poke(&self.app);
+    }
+
+    /// Intră în camera dintr-un link. Fără conexiune (prima pornire, fără nume),
+    /// o ținem minte până când `start` creează clientul.
+    pub fn join_link(&self, code: String) {
+        let mut pending = self.pending_join.lock().unwrap();
+        match self.client.lock().unwrap().as_ref() {
+            Some(c) => c.join_room(code),
+            None => *pending = Some(code),
+        }
     }
 
     pub fn save(&self) -> CmdResult<()> {
@@ -135,43 +175,88 @@ impl NetState {
     }
 }
 
-/// Preia evenimentele clientului de rețea: actualizează starea camerei,
-/// salvează token-ul și le trimite mai departe interfeței.
-async fn forward(
-    mut events: UnboundedReceiver<NetEvent>,
+/// Ce folosește `forward`.
+struct Forward {
     channel: Arc<Mutex<Option<Channel<NetEvent>>>>,
     room: Arc<Mutex<Option<RoomView>>>,
     settings: Arc<Mutex<Settings>>,
     settings_path: PathBuf,
-    mut player: RoomPlayer,
+    player: RoomPlayer,
     voice: Arc<Voice>,
-) {
+    local: Arc<Mutex<Option<LocalStatus>>>,
+    low_power: Arc<AtomicBool>,
+    missing: MissingWatch,
+    app: AppHandle,
+}
+
+impl Forward {
+    /// Notificările care merită după un mesaj de la server.
+    fn notices(&mut self, message: &ServerMessage) {
+        if let ServerMessage::MemberJoined { member } = message {
+            let name = member.name.clone();
+            crate::notify::show(&self.app, &Notice::Joined { name });
+        }
+        let notice = {
+            let room = self.room.lock().unwrap();
+            let local = self.local.lock().unwrap();
+            let current = room.as_ref().and_then(RoomView::current_item);
+            let missing = local.as_ref().map_or(&[][..], |l| &l.missing);
+            self.missing.update(
+                current.map(|q| (q.id.as_str(), q.track.title.as_str())),
+                missing,
+            )
+        };
+        if let Some(n) = notice {
+            crate::notify::show(&self.app, &n);
+        }
+    }
+}
+
+/// Preia evenimentele clientului de rețea: actualizează starea camerei,
+/// salvează token-ul și le trimite mai departe interfeței.
+async fn forward(mut events: UnboundedReceiver<NetEvent>, mut f: Forward) {
     while let Some(event) = events.recv().await {
         match &event {
             NetEvent::Identity { device_token, .. } => {
-                let mut s = settings.lock().unwrap();
+                let mut s = f.settings.lock().unwrap();
                 if s.device_token.as_deref() != Some(device_token) {
                     s.device_token = Some(device_token.clone());
-                    if let Err(e) = s.save(&settings_path) {
+                    if let Err(e) = s.save(&f.settings_path) {
                         tracing::warn!("nu pot salva token-ul: {e}");
                     }
                 }
             }
             NetEvent::Server { message } => {
-                apply(&mut room.lock().unwrap(), message);
-                player.on_server(message);
-                voice.on_server(message);
+                apply(&mut f.room.lock().unwrap(), message);
+                f.player.on_server(message);
+                f.voice.on_server(message);
+                f.notices(message);
+                crate::shell::poke(&f.app);
             }
             NetEvent::Status { status } => {
-                if status.room.is_none() && room.lock().unwrap().take().is_some() {
-                    player.leave();
+                if status.room.is_none() && f.room.lock().unwrap().take().is_some() {
+                    f.player.leave();
+                    crate::shell::poke(&f.app);
                 }
-                player.on_status(status);
+                f.player.on_status(status);
             }
         }
-        if let Some(ch) = channel.lock().unwrap().as_ref() {
+        // Cât fereastra e ascunsă nu o mai trezim: la revenire își cere singură
+        // toată starea (evenimentul `ui://power`).
+        if f.low_power.load(Ordering::Relaxed) {
+            continue;
+        }
+        if let Some(ch) = f.channel.lock().unwrap().as_ref() {
             let _ = ch.send(event);
         }
+    }
+}
+
+impl RoomView {
+    /// Elementul de coadă care se redă (sau se încarcă) acum.
+    pub fn current_item(&self) -> Option<&natrix_protocol::QueueItem> {
+        let id = &self.playback.as_ref()?.queue_item_id;
+        self.queue.iter().find(|q| &q.id == id)
     }
 }
 
@@ -340,6 +425,12 @@ pub fn get_room(state: State<'_, AppState>) -> Option<RoomView> {
     state.net.room.lock().unwrap().clone()
 }
 
+/// Ce piese din coadă lipsesc la mine (ultima stare anunțată prin `room://local`).
+#[tauri::command]
+pub fn get_local_status(state: State<'_, AppState>) -> Option<LocalStatus> {
+    state.net.local.lock().unwrap().clone()
+}
+
 /// UI-ul își dă canalul pe care primește evenimentele de rețea.
 #[tauri::command]
 pub fn subscribe_room(state: State<'_, AppState>, channel: Channel<NetEvent>) {
@@ -349,7 +440,7 @@ pub fn subscribe_room(state: State<'_, AppState>, channel: Channel<NetEvent>) {
 // --------------------------------------------------- redarea comună în cameră
 
 /// Trimite o cerere de redare / coadă către cameră.
-fn room_request(state: &AppState, r: RoomRequest) -> CmdResult<()> {
+pub fn room_request(state: &AppState, r: RoomRequest) -> CmdResult<()> {
     if state.net.room.lock().unwrap().is_none() {
         return Err("nu ești într-o cameră".into());
     }

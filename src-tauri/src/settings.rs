@@ -1,6 +1,9 @@
 //! Setările locale ale aplicației, într-un fișier JSON în folderul de date:
 //! numele afișat, token-ul anonim al dispozitivului și adresa serverului.
 
+use natrix_desktop::notice::NoticeSettings;
+use natrix_desktop::overlay::OverlaySettings;
+use natrix_desktop::shortcuts::Shortcuts;
 use natrix_voice::VoiceMode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -23,8 +26,37 @@ pub struct Settings {
     pub output_latency_ms: i64,
     /// Placa de sunet aleasă (după nume); `None` = cea implicită a sistemului.
     pub output_device: Option<String>,
+    /// Volumul muzicii (0–1).
+    pub music_volume: f32,
     /// Setările vocii.
     pub voice: VoiceSettings,
+    /// Tray, scurtături globale, overlay, notificări.
+    pub desktop: DesktopSettings,
+}
+
+/// Cum se poartă Natrix când nu e în față.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DesktopSettings {
+    /// Închiderea ferestrei o ascunde în tray, în loc să oprească aplicația.
+    pub close_to_tray: bool,
+    /// Am explicat deja, o dată, că aplicația rămâne în tray.
+    pub tray_hint_shown: bool,
+    pub shortcuts: Shortcuts,
+    pub overlay: OverlaySettings,
+    pub notices: NoticeSettings,
+}
+
+impl Default for DesktopSettings {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            tray_hint_shown: false,
+            shortcuts: Shortcuts::default(),
+            overlay: OverlaySettings::default(),
+            notices: NoticeSettings::default(),
+        }
+    }
 }
 
 /// Cum vorbim în camere. Aceeași structură circulă și spre interfață.
@@ -74,7 +106,9 @@ impl Default for Settings {
             server_url: DEFAULT_SERVER_URL.into(),
             output_latency_ms: 0,
             output_device: None,
+            music_volume: 0.8,
             voice: VoiceSettings::default(),
+            desktop: DesktopSettings::default(),
         }
     }
 }

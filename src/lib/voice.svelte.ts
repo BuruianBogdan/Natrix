@@ -67,8 +67,12 @@ class VoiceStore {
 
   async init() {
     await listen<VoiceStatus>("voice://status", (e) => (this.status = e.payload));
-    this.status = await invoke<VoiceStatus>("get_voice_status");
+    await this.refresh();
     this.settings = await invoke<VoiceSettings>("get_voice_settings");
+  }
+
+  async refresh() {
+    this.status = await invoke<VoiceStatus>("get_voice_status");
   }
 
   join = () => invoke<void>("voice_join");

@@ -22,7 +22,7 @@ pub fn draw(base: &[u8], size: u32, badge: Badge) -> Vec<u8> {
     let radius = size as f32 * 0.24;
     let center = size as f32 - radius;
     let gap = size as f32 * 0.07;
-    for (i, pixel) in out.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i as u32 % size) as f32 + 0.5 - center;
         let y = (i as u32 / size) as f32 + 0.5 - center;
         let distance = (x * x + y * y).sqrt();
@@ -40,11 +40,11 @@ pub fn draw(base: &[u8], size: u32, badge: Badge) -> Vec<u8> {
     // Mut: și o bară albă, ca starea să nu depindă doar de culoare.
     if badge == Badge::Muted {
         let half = (radius * 0.6, radius * 0.18);
-        for (i, pixel) in out.chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (i as u32 % size) as f32 + 0.5 - center;
             let y = (i as u32 / size) as f32 + 0.5 - center;
             if x.abs() <= half.0 && y.abs() <= half.1.max(0.5) {
-                pixel.copy_from_slice(&[255, 255, 255, 255]);
+                *pixel = [255; 4];
             }
         }
     }

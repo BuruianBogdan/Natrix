@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Setările vocii (fila „Voce" din Setări audio).
+  // Setările vocii (fila „Voce" din Setări).
   import { onMount } from "svelte";
   import MicMeter from "./MicMeter.svelte";
+  import { ui } from "./ui.svelte";
   import { keyLabel, voice } from "./voice.svelte";
 
   let devices = $state<string[]>([]);
@@ -53,11 +54,15 @@
       </p>
     {:else}
       <div class="row">
-        <span class="muted">Tasta (doar cu Natrix în față)</span>
+        <span class="muted">Tasta cu Natrix în față</span>
         <button class="ghost" onclick={() => (choosingKey = true)}>
           {choosingKey ? "apasă o tastă…" : keyLabel(s.ptt_key)}
         </button>
       </div>
+      <p class="muted">
+        Pentru joc ai nevoie de o scurtătură globală:
+        <button class="link" onclick={() => (ui.settings = "shortcuts")}>alege-o la Scurtături</button>.
+      </p>
     {/if}
     <div class="row">
       <button class="ghost" onclick={test === "Off" ? voice.testStart : voice.testStop}>
@@ -130,6 +135,12 @@
     color: var(--text);
     padding: 0.4rem 0.5rem;
     font: inherit;
+  }
+  .link {
+    padding: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
   }
   .choice {
     display: grid;
