@@ -197,10 +197,18 @@ impl Client {
                             self.desired_room = Some(code.clone());
                             // Înainte de `Welcome` doar o ținem minte: intrarea
                             // o face `on_server`, altfel am intra de două ori.
-                            if self.shared.status.lock().unwrap().state
-                                != ConnectionState::Connected
-                            {
+                            let (state, current) = {
+                                let s = self.shared.status.lock().unwrap();
+                                (s.state, s.room.clone())
+                            };
+                            if state != ConnectionState::Connected {
                                 continue;
+                            }
+                            // Serverul nu ne mută singur dintr-o cameră în alta.
+                            if current.is_some_and(|c| c != code)
+                                && let Err(e) = send(&mut ws, &ClientMessage::LeaveRoom).await
+                            {
+                                return SessionEnd::Lost(e);
                             }
                             ClientMessage::JoinRoom { code }
                         }
@@ -285,7 +293,10 @@ impl Client {
                 self.update(|s| s.room = Some(code));
             }
             ServerMessage::RoomLeft => {
-                self.desired_room = None;
+                // La mutarea în altă cameră, `desired_room` e deja cea nouă.
+                if self.desired_room == self.shared.status.lock().unwrap().room {
+                    self.desired_room = None;
+                }
                 self.update(|s| s.room = None);
             }
             ServerMessage::Pong {

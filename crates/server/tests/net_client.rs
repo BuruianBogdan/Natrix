@@ -88,6 +88,27 @@ async fn doi_clienti_se_vad_in_camera_si_masoara_rtt() {
 }
 
 #[tokio::test]
+async fn intrarea_in_alta_camera_iese_din_cea_veche() {
+    let (url, _server) = start_server().await;
+    let (ana, mut ana_rx) = client(&url, "Ana");
+    let (bob, mut bob_rx) = client(&url, "Bob");
+    let joined = |m: &ServerMessage| match m {
+        ServerMessage::RoomJoined { code, .. } => Some(code.clone()),
+        _ => None,
+    };
+    ana.create_room();
+    bob.create_room();
+    let first = wait_server(&mut ana_rx, joined).await;
+    let second = wait_server(&mut bob_rx, joined).await;
+
+    // Ca un link `natrix://join/…` deschis cât ești deja într-o cameră.
+    ana.join_room(&second);
+    assert_eq!(wait_server(&mut ana_rx, joined).await, second);
+    assert_eq!(ana.status().room, Some(second));
+    assert_ne!(ana.status().room, Some(first));
+}
+
+#[tokio::test]
 async fn eroare_pentru_cod_inexistent() {
     let (url, _server) = start_server().await;
     let (c, mut rx) = client(&url, "Ana");
