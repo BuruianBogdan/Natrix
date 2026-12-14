@@ -112,10 +112,12 @@ export type NetEvent =
 export interface Profile {
   display_name: string | null;
   server_url: string;
+  needs_setup: boolean; // arată pașii de la prima pornire
 }
 
 export const netApi = {
   getProfile: () => invoke<Profile>("get_profile"),
+  setOnboarded: (done: boolean) => invoke<void>("set_onboarded", { done }),
   setDisplayName: (name: string) => invoke<void>("set_display_name", { name }),
   setServerUrl: (url: string) => invoke<void>("set_server_url", { url }),
   createRoom: () => invoke<void>("create_room"),
@@ -124,7 +126,6 @@ export const netApi = {
   getConnectionStatus: () => invoke<ConnectionStatus | null>("get_connection_status"),
   getRoom: () => invoke<RoomView | null>("get_room"),
   getLocalStatus: () => invoke<LocalStatus | null>("get_local_status"),
-  inviteLink: (code: string) => invoke<string>("invite_link", { code }),
 
   // Redarea comună (cererile pleacă la server; versiunea o pune clientul Rust).
   play: (queueItemId: string | null = null) => invoke<void>("room_play", { queueItemId }),

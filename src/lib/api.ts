@@ -69,6 +69,7 @@ export const api = {
     invoke<{ beats: number; interval_ms: number; starts_in_ms: number; warmup_beats: number }>("start_calibration"),
   calibrationTap: () => invoke<number>("calibration_tap"),
   finishCalibration: () => invoke<{ latency_ms: number; spread_ms: number; taps_used: number }>("finish_calibration"),
+  playTestSound: () => invoke<void>("play_test_sound"),
   listOutputDevices: () => invoke<string[]>("list_output_devices"),
   getOutputDevice: () => invoke<string | null>("get_output_device"),
   setOutputDevice: (name: string | null) => invoke<void>("set_output_device", { name }),

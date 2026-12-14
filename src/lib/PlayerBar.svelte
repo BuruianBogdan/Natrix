@@ -3,8 +3,10 @@
   import { formatTime } from "./api";
   import { player } from "./player.svelte";
   import { rooms } from "./room.svelte";
+  import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   import SnakeProgress from "./SnakeProgress.svelte";
+  import Spinner from "./Spinner.svelte";
 
   // În timp ce utilizatorul trage de bara de progres, nu o actualizăm din Rust.
   let dragging = $state(false);
@@ -44,27 +46,27 @@
         {#if missing}
           <span class="badge" title="Nu ai piesa în bibliotecă: la tine e liniște până la următoarea.">Lipsește la tine</span>
         {:else if waiting}
-          <span class="loading">Se încarcă la toți…</span>
+          <span class="loading"><Spinner size={12} /> Se încarcă la toți…</span>
         {:else}
           {artist}
         {/if}
       </div>
-      {#if inRoom}<div class="room-tag">🐍 camera {rooms.room?.code}</div>{/if}
+      {#if inRoom}<div class="room-tag">camera {rooms.room?.code}</div>{/if}
     </div>
   </div>
 
   <div class="center">
     <div class="controls">
-      <button class="icon" title="Înapoi" disabled={!controls} onclick={() => player.previous()}>⏮</button>
+      <button class="icon" title="Înapoi" disabled={!controls} onclick={() => player.previous()}><Icon name="prev" /></button>
       <button
         class="icon play"
         title={inRoom && !rooms.canControl ? "Doar host-ul controlează redarea" : "Play/Pauză (Space)"}
         disabled={!canPlay || waiting}
         onclick={() => player.togglePlay()}
       >
-        {playing ? "⏸" : "▶"}
+        <Icon name={playing ? "pause" : "play"} size={20} />
       </button>
-      <button class="icon" title="Înainte" disabled={!controls} onclick={() => player.next()}>⏭</button>
+      <button class="icon" title="Înainte" disabled={!controls} onclick={() => player.next()}><Icon name="next" /></button>
     </div>
     <div class="progress">
       <span class="time">{formatTime(shown)}</span>
@@ -86,7 +88,7 @@
   </div>
 
   <div class="volume">
-    <span class="muted" title="Volum">{player.volume === 0 ? "🔇" : "🔊"}</span>
+    <span class="muted" title="Volum"><Icon name={player.volume === 0 ? "muted" : "volume"} /></span>
     <input
       type="range"
       min="0"
@@ -163,14 +165,17 @@
     align-items: center;
   }
   .play {
+    display: grid;
+    place-items: center;
+    padding: 0;
     width: 38px;
     height: 38px;
     border-radius: 50%;
-    background: var(--text);
+    background: var(--accent);
     color: var(--bg);
   }
   .play:hover:not(:disabled) {
-    background: var(--accent);
+    background: var(--accent-light);
   }
   .progress {
     display: flex;

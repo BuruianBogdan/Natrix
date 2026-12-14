@@ -6,9 +6,9 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    #[error("linkul nu e unul Natrix")]
+    #[error("Linkul ăsta nu e o invitație Natrix.")]
     Unknown,
-    #[error("codul din link nu e valid")]
+    #[error("Codul din link nu e bun. Cere prietenului linkul din nou.")]
     BadCode,
 }
 

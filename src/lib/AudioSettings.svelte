@@ -3,7 +3,9 @@
   // Bluetooth) și un asistent de calibrare cu metronom.
   import { onMount } from "svelte";
   import { api } from "./api";
+  import AboutSettings from "./AboutSettings.svelte";
   import BackgroundSettings from "./BackgroundSettings.svelte";
+  import Icon from "./Icon.svelte";
   import OverlaySettings from "./OverlaySettings.svelte";
   import ShortcutSettings from "./ShortcutSettings.svelte";
   import { ui, type SettingsTab } from "./ui.svelte";
@@ -17,6 +19,7 @@
     ["shortcuts", "Scurtături"],
     ["overlay", "Overlay"],
     ["background", "Fundal"],
+    ["about", "Despre"],
   ];
 
   let latency = $state(0);
@@ -94,7 +97,7 @@
   <div class="dialog">
     <header>
       <h2>Setări</h2>
-      <button class="icon" onclick={onclose} title="Închide">✕</button>
+      <button class="icon" onclick={onclose} title="Închide"><Icon name="close" size={16} /></button>
     </header>
     <nav>
       {#each TABS as [tab, label] (tab)}
@@ -110,6 +113,8 @@
       <OverlaySettings />
     {:else if ui.settings === "background"}
       <BackgroundSettings />
+    {:else if ui.settings === "about"}
+      <AboutSettings />
     {:else}
 
     <section>
@@ -191,7 +196,7 @@
     z-index: 10;
   }
   .dialog {
-    width: 470px;
+    width: 500px;
     max-height: calc(100vh - 9rem);
     overflow-y: auto;
     background: var(--panel);
@@ -240,12 +245,6 @@
   }
   select {
     width: 100%;
-    background: var(--hover);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    color: var(--text);
-    padding: 0.4rem 0.5rem;
-    font: inherit;
   }
   .latency {
     display: flex;

@@ -1,14 +1,12 @@
 <script lang="ts">
-  // Dialogul pentru numele afișat: obligatoriu la prima pornire,
-  // opțional mai târziu (click pe nume în bara laterală).
+  // Schimbarea numelui afișat (click pe nume în bara laterală).
   import Logo from "./Logo.svelte";
   import { rooms } from "./room.svelte";
 
-  let { onclose }: { onclose?: () => void } = $props();
+  let { onclose }: { onclose: () => void } = $props();
   let name = $state(rooms.profile?.display_name ?? "");
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let firstTime = !rooms.profile?.display_name;
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -16,7 +14,7 @@
     error = null;
     try {
       await rooms.setName(name);
-      onclose?.();
+      onclose();
     } catch (err) {
       error = String(err);
     } finally {
@@ -28,18 +26,14 @@
 <div class="backdrop">
   <form class="dialog" onsubmit={save}>
     <Logo size={56} />
-    <h2>{firstTime ? "Bun venit în Natrix" : "Numele tău"}</h2>
+    <h2>Numele tău</h2>
     <p class="muted">Cum să te vadă prietenii în cameră?</p>
     <!-- svelte-ignore a11y_autofocus -->
     <input bind:value={name} maxlength="32" placeholder="ex. Bogdan" autofocus />
     {#if error}<p class="error">{error}</p>{/if}
     <div class="actions">
-      {#if !firstTime}
-        <button type="button" class="ghost" onclick={() => onclose?.()}>Renunță</button>
-      {/if}
-      <button class="primary" disabled={busy || !name.trim()}>
-        {firstTime ? "Intră" : "Salvează"}
-      </button>
+      <button type="button" class="ghost" onclick={onclose}>Renunță</button>
+      <button class="primary" disabled={busy || !name.trim()}>Salvează</button>
     </div>
   </form>
 </div>

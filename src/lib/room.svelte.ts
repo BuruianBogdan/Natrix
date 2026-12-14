@@ -23,6 +23,9 @@ class RoomStore {
   /** Cod primit printr-un link cât eram în altă cameră: întrebăm întâi. */
   invite = $state<string | null>(null);
   readiness = $state<{ item: string; ready: string[]; missing: string[] } | null>(null);
+  /** Am cerut o cameră și așteptăm răspunsul serverului. */
+  pending = $state<"create" | "join" | null>(null);
+  private pendingTimer: ReturnType<typeof setTimeout> | undefined;
   private errorTimer: ReturnType<typeof setTimeout> | undefined;
 
   get inRoom() {
@@ -90,15 +93,41 @@ class RoomStore {
   async setServer(url: string) {
     await this.run(netApi.setServerUrl(url));
     this.profile = await netApi.getProfile();
-    this.room = null;
+    // Conexiunea e nouă: starea celei vechi nu mai spune nimic.
+    await this.refresh();
   }
 
   async create() {
+    this.wait("create");
     await this.run(netApi.createRoom());
   }
 
   async join(code: string) {
+    this.wait("join");
     await this.run(netApi.joinRoom(code));
+  }
+
+  private wait(what: "create" | "join") {
+    this.pending = what;
+    clearTimeout(this.pendingTimer);
+    this.pendingTimer = setTimeout(() => {
+      if (this.pending) this.showError("Serverul nu răspunde. Încearcă din nou.");
+    }, 8000);
+  }
+
+  private settled() {
+    this.pending = null;
+    clearTimeout(this.pendingTimer);
+  }
+
+  async finishSetup() {
+    await this.run(netApi.setOnboarded(true));
+    this.profile = await netApi.getProfile();
+  }
+
+  async redoSetup() {
+    await this.run(netApi.setOnboarded(false));
+    this.profile = await netApi.getProfile();
   }
 
   async leave() {
@@ -119,9 +148,10 @@ class RoomStore {
   }
 
   showError(message: string) {
+    this.settled();
     this.error = message;
     clearTimeout(this.errorTimer);
-    this.errorTimer = setTimeout(() => (this.error = null), 5000);
+    this.errorTimer = setTimeout(() => (this.error = null), 7000);
   }
 
   private onEvent(e: NetEvent) {
@@ -142,6 +172,7 @@ class RoomStore {
     const r = this.room;
     switch (m.type) {
       case "RoomJoined":
+        this.settled();
         this.room = {
           code: m.code,
           members: m.members,

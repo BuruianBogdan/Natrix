@@ -2,8 +2,12 @@
   // Coada comună a camerei: reordonare prin drag, ștergere, „redă acum”,
   // și marcajul pentru piesele care lipsesc din biblioteca mea.
   import { formatTime } from "./api";
+  import EmptyState from "./EmptyState.svelte";
+  import Icon from "./Icon.svelte";
+  import { library } from "./library.svelte";
   import { netApi } from "./net";
   import { rooms } from "./room.svelte";
+  import { ui } from "./ui.svelte";
 
   let dragging = $state<string | null>(null);
   let dropIndex = $state<number | null>(null);
@@ -46,9 +50,14 @@
 <section class="queue">
   <h3>Coada camerei <span class="muted">· {queue.length}</span></h3>
   {#if queue.length === 0}
-    <p class="muted empty">
-      Coada e goală. Din Bibliotecă, dublu-click pe o piesă (sau butonul ＋) o adaugă aici.
-    </p>
+    <EmptyState title="Coada e goală">
+      {#if library.loaded && library.all.length === 0}
+        <p>Întâi adaugă-ți muzica în Bibliotecă.</p>
+      {:else}
+        <p>Dublu-click pe o piesă din Bibliotecă o adaugă aici, pentru toți.</p>
+      {/if}
+      <button class="primary" onclick={() => (ui.screen = "library")}>Deschide Biblioteca</button>
+    </EmptyState>
   {:else}
     <ol ondragleave={() => (dropIndex = null)}>
       {#each queue as item, i (item.id)}
@@ -88,9 +97,9 @@
           {/if}
           <span class="muted small time">{formatTime(item.track.duration_ms)}</span>
           {#if rooms.canControl}
-            <button class="icon" title="Redă acum" onclick={() => rooms.request(netApi.play(item.id))}>▶</button>
+            <button class="icon" title="Redă acum" onclick={() => rooms.request(netApi.play(item.id))}><Icon name="play" size={15} /></button>
             <button class="icon" title="Scoate din coadă" onclick={() => rooms.request(netApi.remove(item.id))}>
-              ✕
+              <Icon name="close" size={14} />
             </button>
           {/if}
         </li>
@@ -106,9 +115,6 @@
   h3 {
     margin: 0 0 0.75rem;
     font-size: 1.05rem;
-  }
-  .empty {
-    font-size: 0.9rem;
   }
   ol {
     list-style: none;

@@ -1,10 +1,14 @@
 <script lang="ts">
   // Ecranul Camere: Lobby (creează / intră) sau camera curentă.
   import ConnectionBadge from "./ConnectionBadge.svelte";
+  import Icon from "./Icon.svelte";
   import Logo from "./Logo.svelte";
   import RoomQueue from "./RoomQueue.svelte";
-  import { netApi, normalizeCode, normalizeServerUrl } from "./net";
+  import { getInvite, type Invite } from "./links";
+  import { netApi, normalizeCode } from "./net";
   import { rooms } from "./room.svelte";
+  import ServerForm from "./ServerForm.svelte";
+  import Spinner from "./Spinner.svelte";
   import { voice } from "./voice.svelte";
   import VoicePanel from "./VoicePanel.svelte";
 
@@ -21,23 +25,30 @@
     if (validCode) rooms.join(validCode);
   }
 
-  // Adresa serverului: `null` = nu o edităm acum.
-  let serverInput = $state<string | null>(null);
-  let validServer = $derived(normalizeServerUrl(serverInput ?? ""));
+  /** „ws://100.64.0.7:8080/ws" -> „100.64.0.7:8080" */
+  let serverHost = $derived((rooms.profile?.server_url ?? "").replace(/^wss?:\/\//, "").replace(/\/ws$/, ""));
+  let editingServer = $state(false);
+  /** Nu merge conexiunea (nu doar că abia pornește). */
+  let problem = $derived(connected ? null : (rooms.status?.last_error ?? null));
 
-  async function saveServer(e: SubmitEvent) {
-    e.preventDefault();
-    if (!validServer) return;
-    await rooms.setServer(validServer);
-    serverInput = null;
-  }
+  // Linkul și codul QR ale camerei curente.
+  let invite = $state.raw<Invite | null>(null);
+  let showQr = $state(false);
+  let code = $derived(rooms.room?.code);
+  $effect(() => {
+    invite = null;
+    if (code) getInvite(code).then((i) => (invite = i));
+  });
 
   async function copy(what: "code" | "link") {
-    if (!rooms.room) return;
-    const { code } = rooms.room;
-    await navigator.clipboard.writeText(what === "code" ? code : await netApi.inviteLink(code));
-    copied = what;
-    setTimeout(() => (copied = null), 1500);
+    if (!code || !invite) return;
+    try {
+      await navigator.clipboard.writeText(what === "code" ? code : invite.link);
+      copied = what;
+      setTimeout(() => (copied = null), 1500);
+    } catch {
+      rooms.showError("Nu pot copia. Selectează codul și copiază-l de mână.");
+    }
   }
 
   // În starea Waiting: ✓ gata, ✗ îi lipsește piesa, … încă se încarcă.
@@ -65,11 +76,20 @@
       <div class="code-card">
         <span class="muted small">Cod de invitație</span>
         <div class="code">{prettyCode}</div>
+        <button class="primary" onclick={() => copy("link")}>
+          {copied === "link" ? "Copiat" : "Copiază link de invitație"}
+        </button>
         <div class="copy">
-          <button class="ghost" onclick={() => copy("code")}>{copied === "code" ? "✓ Copiat" : "Copiază cod"}</button>
-          <button class="ghost" onclick={() => copy("link")}>{copied === "link" ? "✓ Copiat" : "Copiază link"}</button>
+          <button class="ghost" onclick={() => copy("code")}>{copied === "code" ? "Copiat" : "Copiază codul"}</button>
+          <button class="ghost" aria-expanded={showQr} onclick={() => (showQr = !showQr)}>Cod QR</button>
         </div>
-        <span class="muted small">Linkul deschide Natrix direct în cameră.</span>
+        {#if showQr && invite?.qr}
+          <!-- Negru pe alb, cu margine: așa îl citesc toate telefoanele. -->
+          <svg class="qr" viewBox="-3 -3 {invite.qr.size + 6} {invite.qr.size + 6}" role="img" aria-label="Codul QR al camerei">
+            <path d={invite.qr.path} />
+          </svg>
+        {/if}
+        <span class="muted small">Linkul deschide Natrix direct în cameră, dacă prietenul are adresa serverului.</span>
       </div>
 
       <VoicePanel />
@@ -86,7 +106,7 @@
                 {#if m.device_id === rooms.myId}<span class="muted">(tu)</span>{/if}
               </span>
               {#if m.device_id === rooms.room.host_id}
-                <span class="crown" title="Host">👑</span>
+                <span class="crown" title="Host"><Icon name="crown" size={16} /></span>
               {/if}
               {#if v}
                 <span class="muted small">{v.muted ? "pe mut" : v.speaking ? "vorbește" : "în voice"}</span>
@@ -136,7 +156,7 @@
             Doar eu controlez redarea
           </label>
         {:else if rooms.room.host_only}
-          <p class="muted small">👑 Doar host-ul controlează redarea. Tu poți adăuga piese în coadă.</p>
+          <p class="muted small">Doar host-ul controlează redarea. Tu poți adăuga piese în coadă.</p>
         {/if}
 
         <button class="leave" onclick={() => rooms.leave()}>Ieși din cameră</button>
@@ -150,7 +170,9 @@
         <Logo size={44} />
         <h3>Creează o cameră</h3>
         <p class="muted">Primești un cod pe care îl dai prietenilor.</p>
-        <button class="primary" disabled={!connected} onclick={() => rooms.create()}>Creează cameră</button>
+        <button class="primary" disabled={!connected || !!rooms.pending} onclick={() => rooms.create()}>
+          {rooms.pending === "create" ? "Se creează…" : "Creează cameră"}
+        </button>
       </div>
       <form class="card" onsubmit={join}>
         <div class="join-icon">⇥</div>
@@ -164,30 +186,32 @@
           spellcheck="false"
           autocomplete="off"
         />
-        <button class="primary" disabled={!connected || !validCode}>Intră</button>
+        {#if codeInput.trim().length >= 6 && !validCode}
+          <p class="error small">Codul are 6 caractere: litere și cifre, fără 0, O, 1 și I.</p>
+        {/if}
+        <button class="primary" disabled={!connected || !validCode || !!rooms.pending}>
+          {rooms.pending === "join" ? "Intru…" : "Intră"}
+        </button>
       </form>
     </div>
-    <form class="server" onsubmit={saveServer}>
-      {#if serverInput === null}
-        <span class="muted small">Server: {rooms.profile?.server_url}</span>
-        <button type="button" class="ghost small" onclick={() => (serverInput = rooms.profile?.server_url ?? "")}>
-          Schimbă
-        </button>
-      {:else}
-        <input bind:value={serverInput} placeholder="ex. 100.64.0.7" spellcheck="false" autocomplete="off" />
-        <button class="primary" disabled={!validServer}>Salvează</button>
-        <button type="button" class="ghost" onclick={() => (serverInput = null)}>Renunță</button>
+    <div class="server" class:problem>
+      {#if problem}
+        <b>Nu sunt conectat la server</b>
+        <p>{problem}</p>
+        {#if rooms.status?.state !== "Failed"}<p class="muted small line"><Spinner size={13} /> Încerc din nou singur…</p>{/if}
+      {:else if !connected}
+        <p class="line"><Spinner /> Mă conectez la server…</p>
       {/if}
-    </form>
-    {#if !connected}
-      <p class="muted hint">
-        {#if rooms.status?.state === "Failed"}
-          {rooms.status.last_error}
-        {:else}
-          Aștept conexiunea cu serverul ({rooms.profile?.server_url})…
-        {/if}
-      </p>
-    {/if}
+      {#if editingServer}
+        <ServerForm initial={serverHost} />
+        <div><button class="link small" onclick={() => (editingServer = false)}>Închide</button></div>
+      {:else}
+        <span class="muted small">
+          Server: {serverHost}
+          <button class="link" onclick={() => (editingServer = true)}>schimbă</button>
+        </span>
+      {/if}
+    </div>
   {/if}
 </section>
 
@@ -253,17 +277,37 @@
   }
   .server {
     display: flex;
-    align-items: center;
-    gap: 0.6rem;
+    flex-direction: column;
+    gap: 0.5rem;
     margin-top: 1rem;
     max-width: 640px;
+    box-sizing: border-box;
+    font-size: 0.9rem;
   }
-  .server input {
-    flex: 1;
+  .server.problem {
+    padding: 1rem 1.25rem;
+    background: var(--panel);
+    border: 1px solid var(--danger);
+    border-radius: 12px;
   }
-  .hint {
-    margin-top: 1rem;
-    font-size: 0.85rem;
+  .server p {
+    margin: 0;
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .error {
+    color: var(--danger-text);
+  }
+  .qr {
+    width: 180px;
+    background: white;
+    border-radius: 8px;
+  }
+  .qr path {
+    fill: black;
   }
   .room {
     display: grid;
@@ -400,7 +444,7 @@
     flex: 1;
   }
   .crown {
-    font-size: 1.05rem;
+    color: var(--accent);
   }
   .leave {
     background: transparent;

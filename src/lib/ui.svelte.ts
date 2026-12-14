@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type SettingsTab = "voice" | "output" | "shortcuts" | "overlay" | "background";
+export type SettingsTab = "voice" | "output" | "shortcuts" | "overlay" | "background" | "about";
 export type Screen = "library" | "rooms";
 
 class UiStore {

@@ -11,6 +11,7 @@ export interface VoiceStatus {
   mode: "vad" | "ptt";
   error: string | null;
   mic_error: string | null;
+  mic_blocked: boolean; // sistemul nu ne lasă la microfon
   test: "Off" | "Recording" | "Playing"; // testul de microfon
   test_error: string | null;
 }

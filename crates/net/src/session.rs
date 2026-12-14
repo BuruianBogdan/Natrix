@@ -270,6 +270,7 @@ impl Client {
                 device_id,
                 device_token,
             } => {
+                tracing::info!("conectat la {}", self.config.url);
                 *backoff = BACKOFF_START;
                 self.config.device_token = Some(device_token.clone());
                 let _ = self.events.send(NetEvent::Identity {
@@ -296,6 +297,7 @@ impl Client {
                 self.room_version = *version;
             }
             ServerMessage::RoomJoined { code, version, .. } => {
+                tracing::info!("sunt în camera {code}");
                 self.room_version = *version;
                 self.desired_room = Some(code.clone());
                 let code = code.clone();
