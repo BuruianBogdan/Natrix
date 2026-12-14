@@ -10,6 +10,7 @@
 //! (resampling, Opus) se face pe firul nostru.
 
 use crate::controls::VoiceControls;
+use crate::permission;
 use crate::process::Processor;
 use crate::resample::Resampler;
 use crate::transmit::{PacketNumbers, Transmitter};
@@ -286,7 +287,18 @@ struct Mic {
     failed: Arc<AtomicBool>,
 }
 
+/// Eroarea, pe înțelesul utilizatorului.
+fn explain(what: &str, e: &cpal::Error) -> String {
+    match e.kind() {
+        cpal::ErrorKind::PermissionDenied => permission::DENIED.into(),
+        _ => format!("{what}: {e}"),
+    }
+}
+
 fn open(name: Option<&str>) -> Result<Mic, String> {
+    if permission::denied() {
+        return Err(permission::DENIED.into());
+    }
     let host = cpal::default_host();
     let named = name.and_then(|name| {
         host.input_devices()
@@ -298,7 +310,7 @@ fn open(name: Option<&str>) -> Result<Mic, String> {
         .ok_or("nu există niciun microfon")?;
     let supported = device
         .default_input_config()
-        .map_err(|e| format!("configurația microfonului: {e}"))?;
+        .map_err(|e| explain("configurația microfonului", &e))?;
     let config = supported.config();
     let rate = config.sample_rate;
     // 500 ms: loc destul și dacă firul nostru e amânat de sistem.
@@ -314,7 +326,7 @@ fn open(name: Option<&str>) -> Result<Mic, String> {
     }?;
     stream
         .play()
-        .map_err(|e| format!("nu pot porni microfonul: {e}"))?;
+        .map_err(|e| explain("nu pot porni microfonul", &e))?;
     Ok(Mic {
         _stream: stream,
         samples,
@@ -360,5 +372,5 @@ where
             },
             None,
         )
-        .map_err(|e| format!("nu pot deschide microfonul: {e}"))
+        .map_err(|e| explain("nu pot deschide microfonul", &e))
 }

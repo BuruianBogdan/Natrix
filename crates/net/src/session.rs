@@ -1,5 +1,6 @@
 //! Bucla din fundal a clientului: conectare, sesiune, reconectare.
 
+use crate::explain;
 use crate::{
     ConnectionState, ConnectionStatus, NetCommand, NetConfig, NetEvent, RoomRequest, Shared,
 };
@@ -16,6 +17,9 @@ use tokio_tungstenite::tungstenite::Message;
 /// Primul și ultimul pas al backoff-ului.
 const BACKOFF_START: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
+/// Cât așteptăm o conectare. (Sistemul ar aștepta peste un minut dacă adresa
+/// nu răspunde deloc, de ex. cu Tailscale oprit.)
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Dacă un Ping rămâne fără răspuns atât timp, considerăm conexiunea moartă.
 const PONG_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -68,9 +72,14 @@ pub(crate) async fn run(
         });
         first = false;
 
-        let end = match tokio_tungstenite::connect_async(client.config.url.as_str()).await {
-            Ok((ws, _)) => client.session(ws, &mut commands, &mut backoff).await,
-            Err(e) => SessionEnd::Lost(format!("nu mă pot conecta la {}: {e}", client.config.url)),
+        let connecting = tokio_tungstenite::connect_async(client.config.url.as_str());
+        let end = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
+            Ok(Ok((ws, _))) => client.session(ws, &mut commands, &mut backoff).await,
+            Ok(Err(e)) => {
+                tracing::warn!("conectare la {}: {e}", client.config.url);
+                SessionEnd::Lost(explain::connect_error(&client.config.url, &e))
+            }
+            Err(_) => SessionEnd::Lost(explain::unreachable(&client.config.url)),
         };
 
         match end {
@@ -122,7 +131,7 @@ pub(crate) async fn run(
                     }
                     Some(NetCommand::SetName(name)) => client.config.name = name,
                     Some(NetCommand::Voice(_) | NetCommand::Wake) => {}
-                    Some(NetCommand::CreateRoom) | Some(NetCommand::Room(_)) => client.local_error("nu ești conectat la server; încearcă din nou în câteva secunde"),
+                    Some(NetCommand::CreateRoom) | Some(NetCommand::Room(_)) => client.local_error("Nu ești conectat la server. Încearcă din nou în câteva secunde."),
                 },
             }
         }

@@ -22,6 +22,10 @@ serde = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+# Starea permisiunii de microfon (macOS nu dă eroare, ci doar liniște).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
+
 [dev-dependencies]
 natrix-net = { workspace = true }
 natrix-server = { path = "../server" }

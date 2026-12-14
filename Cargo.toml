@@ -9,6 +9,7 @@ version = "0.1.0"
 edition = "2024"
 authors = ["Bogdan Buruian"]
 license = "MIT"
+repository = "https://github.com/BuruianBogdan/Natrix"
 
 # Versiunile dependențelor comune se declară o singură dată aici;
 # crate-urile le folosesc cu `nume = { workspace = true }`.

@@ -23,11 +23,6 @@ struct ScanProgress {
     total: usize,
 }
 
-#[tauri::command]
-pub fn core_version() -> &'static str {
-    natrix_core::VERSION
-}
-
 // ---------------------------------------------------------------- bibliotecă
 
 /// Adaugă un folder și îl scanează în fundal. Se întoarce imediat; UI-ul
@@ -156,7 +151,7 @@ pub async fn play_track(
     }
     drop(lib);
     if items.is_empty() {
-        return Err("piesa nu e în bibliotecă".into());
+        return Err("Piesa nu mai e în bibliotecă.".into());
     }
     send(&state, Command::PlayQueue { items, start })
 }
@@ -211,6 +206,6 @@ pub fn send(state: &AppState, cmd: Command) -> CmdResult<()> {
     if state.audio.send(cmd) {
         Ok(())
     } else {
-        Err("motorul audio nu rulează (placă de sunet indisponibilă?)".into())
+        Err("Sunetul nu merge: nu găsesc nicio placă de sunet. Conectează căști sau boxe și repornește Natrix.".into())
     }
 }

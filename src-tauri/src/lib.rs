@@ -7,6 +7,7 @@
 mod audio_settings;
 mod commands;
 mod desktop;
+mod journal;
 mod links;
 mod notify;
 mod overlay;
@@ -47,6 +48,8 @@ pub struct AppState {
     scanning: Arc<AtomicBool>,
     /// Conexiunea cu serverul, camera curentă și setările locale.
     net: room::NetState,
+    /// Folderul cu jurnalul (vezi `journal`).
+    logs: PathBuf,
 }
 
 /// Argumentul cu care ne pornește sistemul la login: direct în tray.
@@ -54,14 +57,6 @@ const HIDDEN_ARG: &str = "--hidden";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Loguri în terminal; `RUST_LOG=debug npm run tauri dev` pentru detalii.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,natrix=debug".into()),
-        )
-        .init();
-
     let mut builder = tauri::Builder::default();
     // O singură instanță: a doua pornire doar aduce fereastra în față (și îi
     // dă linkul `natrix://`). Trebuie să fie primul plugin. Cu `NATRIX_DATA_DIR`
@@ -90,6 +85,7 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             std::fs::create_dir_all(&data_dir)?;
+            let logs = journal::init(&data_dir);
             let db_path = data_dir.join("library.db");
             tracing::info!("biblioteca: {}", db_path.display());
             let library = natrix_library::Library::open(&db_path)?;
@@ -150,6 +146,7 @@ pub fn run() {
                 has_tray: tray.is_some(),
                 scanning: Arc::new(AtomicBool::new(false)),
                 net,
+                logs,
             };
             // La pornire re-scanăm folderele în fundal (doar fișierele
             // noi/modificate sunt re-hash-uite, deci e rapid).
@@ -180,7 +177,6 @@ pub fn run() {
         })
         .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
-            commands::core_version,
             commands::add_folder,
             commands::get_library,
             commands::search_library,
@@ -242,7 +238,12 @@ pub fn run() {
             shortcuts::set_shortcut,
             shortcuts::reset_shortcuts,
             shortcuts::pause_shortcuts,
-            links::invite_link,
+            links::invite,
+            links::open_page,
+            journal::export_report,
+            journal::app_version,
+            room::set_onboarded,
+            audio_settings::play_test_sound,
             desktop::get_desktop_settings,
             desktop::set_desktop_settings,
             desktop::get_autostart,

@@ -17,6 +17,9 @@ pub const DEFAULT_SERVER_URL: &str = "ws://localhost:8080/ws";
 pub struct Settings {
     /// Numele afișat celorlalți; `None` = încă necerut (prima pornire).
     pub display_name: Option<String>,
+    /// Pașii de la prima pornire: `Some(false)` = începuți, `Some(true)` =
+    /// terminați, `None` = setări dinaintea lor (vezi `needs_setup`).
+    pub onboarded: Option<bool>,
     /// Secretul anonim primit de la server. Nu pleacă nicăieri în afară de server.
     pub device_token: Option<String>,
     /// Adresa WebSocket a serverului.
@@ -102,6 +105,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             display_name: None,
+            onboarded: None,
             device_token: None,
             server_url: DEFAULT_SERVER_URL.into(),
             output_latency_ms: 0,
@@ -114,6 +118,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Arătăm pașii de la prima pornire? Cine are deja un nume dintr-o versiune
+    /// mai veche nu mai trece prin ei.
+    pub fn needs_setup(&self) -> bool {
+        match self.onboarded {
+            Some(done) => !done,
+            None => self.display_name.is_none(),
+        }
+    }
+
     /// Citește setările; dacă fișierul lipsește sau e stricat, pornim de la zero.
     pub fn load(path: &Path) -> Self {
         let mut s: Self = std::fs::read_to_string(path)

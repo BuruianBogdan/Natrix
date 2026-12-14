@@ -7,6 +7,7 @@ use crate::capture::{Capture, CaptureSink, InputChoice};
 use crate::codec::DEFAULT_BITRATE;
 use crate::controls::{VoiceControls, VoiceMode};
 use crate::mic_test::{MicTest, TestState};
+use crate::permission;
 use crate::playout::{self, Arrival, PlayoutControls, PlayoutStats};
 use crate::transmit::PacketNumbers;
 use crate::transport::{self, Ticket};
@@ -39,6 +40,8 @@ pub struct VoiceStatus {
     pub error: Option<String>,
     /// De ce nu merge microfonul (îi auzim pe ceilalți și așa).
     pub mic_error: Option<String>,
+    /// Sistemul nu ne lasă la microfon: utilizatorul trebuie să permită.
+    pub mic_blocked: bool,
     /// Testul de microfon (înregistrare + redare locală).
     pub test: TestState,
     pub test_error: Option<String>,
@@ -126,6 +129,7 @@ impl Voice {
                 mode: controls.mode(),
                 error: None,
                 mic_error: None,
+                mic_blocked: false,
                 test: TestState::Off,
                 test_error: None,
             }),
@@ -689,6 +693,8 @@ impl Actor {
         let status = {
             let mut s = self.shared.status.lock().unwrap();
             f(&mut s);
+            let blocked = |e: &Option<String>| e.as_deref() == Some(permission::DENIED);
+            s.mic_blocked = blocked(&s.mic_error) || blocked(&s.test_error);
             s.clone()
         };
         (self.config.on_status)(status);

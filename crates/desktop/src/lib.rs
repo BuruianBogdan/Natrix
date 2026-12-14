@@ -5,6 +5,7 @@
 //! o notificare. Legarea de sistem (pluginurile Tauri) e în `src-tauri`.
 
 pub mod badge;
+pub mod journal;
 pub mod link;
 pub mod notice;
 pub mod overlay;

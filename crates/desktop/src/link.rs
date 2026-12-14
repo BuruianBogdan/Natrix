@@ -1,6 +1,8 @@
 //! Linkurile `natrix://join/<cod>`.
 
 use natrix_protocol::normalize_code;
+use qrcodegen::{QrCode, QrCodeEcc};
+use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
@@ -13,6 +15,27 @@ pub enum LinkError {
 /// Linkul de invitație într-o cameră.
 pub fn invite(code: &str) -> String {
     format!("natrix://join/{code}")
+}
+
+/// Un cod QR gata de desenat: latura în module și conturul pentru
+/// `<path d="…">` (câte un pătrat de 1×1 pentru fiecare modul negru).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Qr {
+    pub size: i32,
+    pub path: String,
+}
+
+/// Codul QR al unui link. Corecția medie ajunge: îl citești de pe un ecran.
+pub fn qr(text: &str) -> Option<Qr> {
+    let code = QrCode::encode_text(text, QrCodeEcc::Medium).ok()?;
+    let size = code.size();
+    let mut path = String::new();
+    for y in 0..size {
+        for x in (0..size).filter(|&x| code.get_module(x, y)) {
+            path.push_str(&format!("M{x} {y}h1v1h-1z"));
+        }
+    }
+    Some(Qr { size, path })
 }
 
 /// Codul camerei dintr-un link. Linkurile vin din afară (site-uri, chat), deci
@@ -44,6 +67,16 @@ mod tests {
             assert_eq!(parse(url), Ok("K7MPQ2".into()), "{url}");
         }
         assert_eq!(parse(&invite("K7MPQ2")), Ok("K7MPQ2".into()));
+    }
+
+    #[test]
+    fn codul_qr_are_marcajele_din_colturi() {
+        let qr = qr(&invite("K7MPQ2")).unwrap();
+        assert_eq!(qr.size, 25);
+        // Pătratele mari din colțuri: primul și ultimul modul de pe rândul 0.
+        assert!(qr.path.starts_with("M0 0h1v1h-1z"));
+        assert!(qr.path.contains(&format!("M{} 0h", qr.size - 1)));
+        assert!(qr.path.contains(&format!("M0 {}h", qr.size - 1)));
     }
 
     #[test]
